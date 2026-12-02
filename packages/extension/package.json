@@ -1,7 +1,7 @@
 {
   "name": "agy-family",
   "displayName": "Antigravity Family Usage Board (agy-family)",
-  "description": "Zero-privacy-leak fair-use usage sync and agreed budget guardrail for Google One / Antigravity family groups. Reads only numeric SQLite stats — never prompts, code, or credentials.",
+  "description": "Zero-privacy-leak fair-use usage sync and agreed budget guardrail for Google One / Antigravity family groups. The extension itself reads local numeric SQLite stats and the signed-in Cloud Code quota, then uploads them. It does not need the agy-family CLI, a daemon, or statusLine.",
   "version": "0.6.13",
   "publisher": "agy-family",
   "license": "MIT",
@@ -67,7 +67,7 @@
           "default": 180,
           "minimum": 5,
           "maximum": 3600,
-          "description": "Ignored. The family manager sets one sync interval on the board (default 180 seconds, range 5–3600). The CLI daemon, this extension, and the Stop hook follow that value. Usage buckets and subscription quota upload in the same sync."
+          "description": "Ignored. The family manager sets one sync interval on the board (default 180 seconds, range 5–3600). This extension follows that interval on its own: it reads Cloud Code quota in-process and POSTs /api/sync. The agy-family CLI is not required."
         },
         "agyFamily.lookbackDays": {
           "type": "number",

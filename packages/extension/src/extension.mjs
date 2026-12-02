@@ -11,18 +11,15 @@ import { join, resolve } from 'node:path';
 import initSqlJs from 'sql.js';
 import * as vscode from 'vscode';
 import {
-  buildSyncPayload,
   claimAutoSyncSlot,
   createNodeSqliteReader,
   createSqlJsReader,
   decodeInviteInput,
   getOrCreateSharedDeviceId,
   msUntilNextAutoSync,
-  pushSyncPayload,
-  rememberServerSyncInterval,
-  noteAutoSyncCompleted,
   writeActiveAccountCache,
 } from '../../core/src/index.mjs';
+import { syncMemberFromExtension } from './member-sync.mjs';
 
 const SECRET_TOKEN_KEY = 'agyFamily.memberToken';
 const STATE_BOARD_URL = 'agyFamily.boardUrl';
@@ -323,20 +320,23 @@ async function runSync(context, statusBarItem, { interactive = false, fullSync =
     const sqlJsModule = reader.name === 'sql.js' ? await getSqlJsModule() : null;
     const extVersion = context.extension?.packageJSON?.version || '0.6.13';
 
-    const { payload, scan, nextSyncedHashes, nextAccountLedger, detectedAccount, stats } = await buildSyncPayload({
-      deviceId: getOrCreateDeviceId(context),
-      clientKind: 'extension',
-      clientVersion: extVersion,
-      reader,
-      fileCache: fileScanCache,
-      syncedHashes: prevHashes,
-      expectedEmailHash,
-      ideStateDbPath,
-      sqlJsModule,
-      accountLedger,
-      fullSync,
-      lookbackDays,
-    });
+    const { payload, scan, nextSyncedHashes, nextAccountLedger, detectedAccount, stats, res } =
+      await syncMemberFromExtension({
+        home: homedir(),
+        deviceId: getOrCreateDeviceId(context),
+        clientVersion: extVersion,
+        reader,
+        fileCache: fileScanCache,
+        syncedHashes: prevHashes,
+        expectedEmailHash,
+        ideStateDbPath,
+        sqlJsModule,
+        accountLedger,
+        fullSync,
+        lookbackDays,
+        url,
+        token,
+      });
     fileScanCache = scan.nextCache;
     if (detectedAccount?.bySource?.desktop && detectedAccount.source === 'ide-state') {
       writeActiveAccountCache(detectedAccount.bySource.desktop, { slot: 'desktop', source: 'ide-state' });
@@ -345,8 +345,6 @@ async function runSync(context, statusBarItem, { interactive = false, fullSync =
       await context.globalState.update(STATE_ACCOUNT_LEDGER, nextAccountLedger);
     }
     await context.globalState.update(STATE_LAST_PAYLOAD, payload);
-
-    const res = await pushSyncPayload({ url, token, payload });
     await context.globalState.update(STATE_SYNCED_HASHES, nextSyncedHashes);
     await context.globalState.update(STATE_LAST_RESULT, res);
     await context.globalState.update(STATE_LAST_ERROR, undefined);
@@ -361,8 +359,6 @@ async function runSync(context, statusBarItem, { interactive = false, fullSync =
       await context.globalState.update(STATE_EXPECTED_EMAIL_HASH, res.member.expectedEmailHash || undefined);
     }
     renderStatusBar(statusBarItem, context);
-    rememberServerSyncInterval({ home: homedir(), intervalSeconds: res?.syncIntervalSeconds });
-    noteAutoSyncCompleted({ home: homedir() });
     if (interactive) scheduleTimer(context, statusBarItem);
     await maybeNotifyCap(context, res);
 
@@ -551,7 +547,10 @@ export function activate(context) {
         },
         {
           label: tr('$(sync) 立即增量同步', '$(sync) Sync Usage Now (Delta)'),
-          detail: tr('扫描本机 Desktop IDE + CLI 数值统计并仅上传变更小时桶', 'Scan local Desktop + CLI numeric SQLite stats (including live WAL)'),
+          detail: tr(
+            '在扩展内读取用量桶和 Cloud Code 个人额度，按面板间隔上传。不需要安装 CLI。',
+            'Read usage buckets and Cloud Code quota inside this extension and upload them. No CLI required.',
+          ),
           cmd: 'agy-family.syncNow',
         },
         {

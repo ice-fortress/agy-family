@@ -101,6 +101,7 @@ export async function buildSyncPayload({
   lookbackDays = DEFAULT_LOOKBACK_DAYS,
   now = Date.now(),
   refreshPersonalQuota = true,
+  forcePersonalQuota = false,
   personalQuotaFetch = null,
 } = {}) {
   if (refreshPersonalQuota !== false) {
@@ -109,6 +110,7 @@ export async function buildSyncPayload({
         home,
         expectedEmailHash,
         now,
+        force: forcePersonalQuota === true,
         fetchFn: personalQuotaFetch || undefined,
         env: personalQuotaFetch ? {} : undefined,
       });

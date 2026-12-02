@@ -2,6 +2,11 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.20] - 2026-12-02
+
+### Changed
+- **Top-left hero card 5h & weekly reset times (`packages/server-core/src/ui.mjs`)**: The top-left usage/quota KPI header (`#heroPacingReset`) now displays both the 5-hour and weekly quota reset countdowns together with exact local reset times (e.g. `5h 2h15m (14:30) · 周 5d14h (12/8 06:26)` or `5h 满额`), with full local date/time tooltips on hover.
+
 ## [0.6.19] - 2026-12-02
 
 ### Changed

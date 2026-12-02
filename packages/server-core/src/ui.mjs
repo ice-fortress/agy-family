@@ -998,10 +998,16 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 6px 8px;
+    flex-wrap: wrap;
     font-size: 11.5px;
     font-weight: 500;
     color: var(--muted);
+  }
+  #heroPacingReset {
+    font-size: 11px;
+    line-height: 1.3;
+    text-align: right;
   }
   .kpi-val-row {
     display: flex;
@@ -2182,7 +2188,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.19 · 点击查看更新方式">v0.6.19</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.20 · 点击查看更新方式">v0.6.20</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2378,7 +2384,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono" id="footerVersion">agy-family v0.6.19 · MIT</span>
+    <span class="mono" id="footerVersion">agy-family v0.6.20 · MIT</span>
   </footer>
 </main>
 
@@ -2412,7 +2418,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.19</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.20</div>
       </div>
     </aside>
 
@@ -2955,6 +2961,15 @@ function fmtResetCountdown(ms) {
   return remH > 0 ? d + 'd' + remH + 'h' : d + 'd';
 }
 
+function fmtResetTimeShort(resetAtMs, withDate) {
+  if (!resetAtMs || !Number.isFinite(Number(resetAtMs))) return '';
+  const dt = new Date(Number(resetAtMs));
+  const hh = String(dt.getHours()).padStart(2, '0');
+  const mm = String(dt.getMinutes()).padStart(2, '0');
+  if (!withDate) return hh + ':' + mm;
+  return (dt.getMonth() + 1) + '/' + dt.getDate() + ' ' + hh + ':' + mm;
+}
+
 function mqHealthCls(pct) {
   if (pct === null || pct === undefined) return '';
   const n = Number(pct);
@@ -2997,12 +3012,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.19');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.20');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.19';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.20';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3019,7 +3034,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.19').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.20').replace(/^v/i, '').trim();
   const upgradeCmd = 'npm i -g agy-family@latest && agy-family hook on && agy-family sync';
   if (lang === 'zh') {
     el.innerHTML =
@@ -3954,14 +3969,62 @@ function renderBoard(d) {
         custom: lang === 'zh' ? customRangeTitle + ' 家庭组总用量' : customRangeTitle + ' usage',
       };
   document.getElementById('heroEyebrow').textContent = periodNames[d.period] || t('heroSpend');
-  const subResetCd = isSubMode ? fmtResetCountdown(s.quotaResetInMs) : '';
-  document.getElementById('heroPacingReset').textContent = isSubMode
-    ? (subResetCd
-        ? (lang === 'zh' ? '周额度 ' + subResetCd + ' 后重置' : 'Quota resets in ' + subResetCd)
-        : (lang === 'zh' ? '周额度满额待触发' : 'Weekly quota full'))
-    : (cyc.nextResetLabel
+  const mq = d.masterSubscriptionQuota || null;
+  const pickNextReset = (aAt, aIn, bAt, bIn) => {
+    const cands = [];
+    if (aAt && Number(aIn) > 0) cands.push({ resetAt: Number(aAt), resetInMs: Number(aIn) });
+    if (bAt && Number(bIn) > 0) cands.push({ resetAt: Number(bAt), resetInMs: Number(bIn) });
+    cands.sort((x, y) => x.resetAt - y.resetAt);
+    return cands[0] || null;
+  };
+  const gMq = mq?.gemini || {};
+  const tpMq = mq?.thirdParty || {};
+  const next5h = mq?.configured
+    ? pickNextReset(gMq.fiveHourResetAt, gMq.fiveHourResetInMs, tpMq.fiveHourResetAt, tpMq.fiveHourResetInMs)
+    : null;
+  const nextWk = mq?.configured
+    ? pickNextReset(gMq.weeklyResetAt, gMq.weeklyResetInMs, tpMq.weeklyResetAt, tpMq.weeklyResetInMs)
+    : null;
+  const has5hData = Boolean(mq?.configured && (gMq.fiveHourPct != null || tpMq.fiveHourPct != null));
+  const hasWkData = Boolean(mq?.configured && (gMq.weeklyPct != null || tpMq.weeklyPct != null));
+  const subResetCd = nextWk ? fmtResetCountdown(nextWk.resetInMs) : (isSubMode ? fmtResetCountdown(s.quotaResetInMs) : '');
+  const heroResetEl = document.getElementById('heroPacingReset');
+  if (heroResetEl) {
+    if (mq?.configured && (has5hData || hasWkData)) {
+      const parts = [];
+      const tipParts = [];
+      if (has5hData) {
+        if (next5h) {
+          const cd5 = fmtResetCountdown(next5h.resetInMs);
+          const tm5 = fmtResetTimeShort(next5h.resetAt, false);
+          parts.push('5h ' + cd5 + ' (' + tm5 + ')');
+          tipParts.push((lang === 'zh' ? '5 小时重置：' : '5h reset: ') + new Date(next5h.resetAt).toLocaleString() + ' (' + cd5 + ')');
+        } else {
+          parts.push(lang === 'zh' ? '5h 满额' : '5h full');
+          tipParts.push(lang === 'zh' ? '5 小时额度：满额待触发' : '5h quota: full / ready');
+        }
+      }
+      if (hasWkData) {
+        const wkLblShort = lang === 'zh' ? '周 ' : 'Wk ';
+        if (nextWk) {
+          const cdW = fmtResetCountdown(nextWk.resetInMs);
+          const tmW = fmtResetTimeShort(nextWk.resetAt, true);
+          parts.push(wkLblShort + cdW + ' (' + tmW + ')');
+          tipParts.push((lang === 'zh' ? '周额度重置：' : 'Weekly reset: ') + new Date(nextWk.resetAt).toLocaleString() + ' (' + cdW + ')');
+        } else {
+          parts.push(lang === 'zh' ? '周 满额' : 'Wk full');
+          tipParts.push(lang === 'zh' ? '周额度：满额待触发' : 'Weekly quota: full / ready');
+        }
+      }
+      heroResetEl.textContent = parts.join(' · ');
+      heroResetEl.title = tipParts.join('\\n');
+    } else {
+      heroResetEl.textContent = cyc.nextResetLabel
         ? (lang === 'zh' ? cyc.nextResetLabel + ' 重置 (' + cyc.daysRemaining + 'd)' : 'Resets ' + cyc.nextResetLabel)
-        : '');
+        : '';
+      heroResetEl.title = '';
+    }
+  }
 
   if (isPoolMode) {
     document.getElementById('heroTotalUsd').textContent = (s.poolUsedPct ?? 0) + '%';
@@ -4039,7 +4102,6 @@ function renderBoard(d) {
     : (lang === 'zh' ? 'Input + Cache 复用效率' : 'Prompt cache efficiency');
 
   // KPI 4: Master Account Subscription Quota (5h / Weekly live remaining %)
-  const mq = d.masterSubscriptionQuota || null;
   const k4Title = document.getElementById('kpiMasterTitle');
   const k4Meta = document.getElementById('kpiMasterMeta');
   const k4Body = document.getElementById('kpiMasterBody');

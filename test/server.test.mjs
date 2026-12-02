@@ -1830,6 +1830,8 @@ test('Board & member detail expose serverVersion and per-device clientKind/clien
   assert.ok(html.includes('data-tab="notify"'));
   assert.ok(html.includes('id="pane-notify"'));
   assert.ok(html.includes('id="saveNotifyBtn"'));
+  assert.ok(html.includes('fmtResetTimeShort'));
+  assert.ok(html.includes('fiveHourResetAt'));
   assert.equal(html.includes('saveMasterQuotaBtn'), false);
   assert.equal(html.includes('mqTierInput'), false);
   assert.equal(html.includes('agy-family master bind'), false);

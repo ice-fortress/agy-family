@@ -2366,7 +2366,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.23 · 点击查看更新方式">v0.6.23</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.24 · 点击查看更新方式">v0.6.24</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2562,7 +2562,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono" id="footerVersion">agy-family v0.6.23 · MIT</span>
+    <span class="mono" id="footerVersion">agy-family v0.6.24 · MIT</span>
   </footer>
 </main>
 
@@ -2596,7 +2596,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.23</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.24</div>
       </div>
     </aside>
 
@@ -3190,12 +3190,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.23');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.24');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.23';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.24';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3212,7 +3212,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.23').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.24').replace(/^v/i, '').trim();
   const upgradeCmd = 'npm i -g agy-family@latest && agy-family hook on && agy-family sync';
   if (lang === 'zh') {
     el.innerHTML =
@@ -4341,8 +4341,8 @@ function renderBoard(d) {
       if (mq.stale) {
         subBits.push(lang === 'zh' ? '缓存偏旧 · 待后台刷新' : 'Stale · awaiting auto-refresh');
       } else {
-        if (next5h) subBits.push('5h ' + fmtResetTimeShort(next5h.resetAt, false));
-        if (nextWk) subBits.push((lang === 'zh' ? '周 ' : 'Wk ') + fmtResetTimeShort(nextWk.resetAt, true));
+        if (next5h) subBits.push((lang === 'zh' ? '5h重置 ' : '5h reset ') + fmtResetTimeShort(next5h.resetAt, false));
+        if (nextWk) subBits.push((lang === 'zh' ? '周重置 ' : 'Wk reset ') + fmtResetTimeShort(nextWk.resetAt, true));
         if (!next5h && !nextWk && (!mq.syncMode || mq.syncMode === 'master')) {
           subBits.push(lang === 'zh' ? '主号实时同步' : 'Synced from master');
         }

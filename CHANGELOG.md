@@ -2,6 +2,11 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.24] - 2026-12-02
+
+### Changed
+- **Clearer master quota reset copy (`packages/server-core/src/ui.mjs`)**: Clarified the bottom reset time labels on the leftmost Master Subscription Quota card (`5h重置 HH:MM · 周重置 M/D HH:MM` / `5h reset HH:MM · Wk reset M/D HH:MM`).
+
 ## [0.6.23] - 2026-12-02
 
 ### Changed

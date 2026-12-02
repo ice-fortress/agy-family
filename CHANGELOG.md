@@ -2,6 +2,11 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.23] - 2026-12-02
+
+### Changed
+- **Primary leftmost Master Subscription Quota card (`packages/server-core/src/ui.mjs`)**: Moved the `主号订阅额度` KPI card to the first (leftmost) position in the top KPI grid, rebalanced grid proportions (`1.18fr 1.28fr 0.92fr 0.92fr`) so all four cards keep single-line headers at desktop widths, and surfaced exact 5h + weekly local reset times directly in the card's footer and slot tooltips.
+
 ## [0.6.22] - 2026-12-02
 
 ### Changed

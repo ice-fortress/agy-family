@@ -1019,7 +1019,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   /* Row 1: 4 Crisp Cursor KPI Cards */
   .kpi-grid {
     display: grid;
-    grid-template-columns: 1.25fr 1fr 1fr 1.05fr;
+    grid-template-columns: 1.18fr 1.28fr 0.92fr 0.92fr;
     gap: 10px;
     flex-shrink: 0;
   }
@@ -2366,7 +2366,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.22 · 点击查看更新方式">v0.6.22</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.23 · 点击查看更新方式">v0.6.23</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2452,6 +2452,17 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <!-- Row 1: 4 Crisp Cursor Metric Cards -->
   <section class="kpi-grid">
+    <button type="button" class="kpi-card clickable" id="masterQuotaBtn">
+      <div class="kpi-head">
+        <span id="kpiMasterTitle" data-i18n="kpiMaster">主号订阅额度</span>
+        <span id="kpiMasterMeta" class="mono" style="font-size:11px;color:var(--primary)" data-i18n="bindMasterLink">立即同步</span>
+      </div>
+      <div id="kpiMasterBody">
+        <div class="kpi-val-row"><div class="kpi-val">—</div></div>
+      </div>
+      <div class="kpi-sub mono" id="kpiMasterSub"></div>
+    </button>
+
     <div class="kpi-card">
       <div class="kpi-head">
         <span id="heroEyebrow" data-i18n="heroSpend">今日家庭组总用量</span>
@@ -2483,17 +2494,6 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div class="kpi-sub mono" id="kpiCacheSub"></div>
     </div>
-
-    <button type="button" class="kpi-card clickable" id="masterQuotaBtn">
-      <div class="kpi-head">
-        <span id="kpiMasterTitle" data-i18n="kpiMaster">主号订阅额度</span>
-        <span id="kpiMasterMeta" class="mono" style="font-size:11px;color:var(--primary)" data-i18n="bindMasterLink">立即同步</span>
-      </div>
-      <div id="kpiMasterBody">
-        <div class="kpi-val-row"><div class="kpi-val">—</div></div>
-      </div>
-      <div class="kpi-sub mono" id="kpiMasterSub"></div>
-    </button>
   </section>
 
   <!-- Row 2: Left Member Ledger + Right Telemetry Stack -->
@@ -2562,7 +2562,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono" id="footerVersion">agy-family v0.6.22 · MIT</span>
+    <span class="mono" id="footerVersion">agy-family v0.6.23 · MIT</span>
   </footer>
 </main>
 
@@ -2596,7 +2596,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.22</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.23</div>
       </div>
     </aside>
 
@@ -3190,12 +3190,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.22');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.23');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.22';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.23';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3212,7 +3212,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.22').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.23').replace(/^v/i, '').trim();
   const upgradeCmd = 'npm i -g agy-family@latest && agy-family hook on && agy-family sync';
   if (lang === 'zh') {
     el.innerHTML =
@@ -4292,12 +4292,15 @@ function renderBoard(d) {
       k4Meta.style.color = mq.stale ? 'var(--warn)' : 'var(--muted)';
       k4Meta.innerHTML = '<span class="mq-tier-pill">' + esc(shortTier) + '</span> ' + esc(syncAge);
     }
-    const renderSlot = (winLbl, pct, resetMs) => {
+    const renderSlot = (winLbl, pct, resetMs, resetAt) => {
       const hasVal = pct !== null && pct !== undefined;
       const cls = mqHealthCls(pct);
       const valStr = hasVal ? Math.round(Number(pct)) + '%' : '—';
       const cd = fmtResetCountdown(resetMs);
-      const tip = cd ? (lang === 'zh' ? cd + ' 后重置' : 'resets in ' + cd) : '';
+      const exactTm = resetAt && Number(resetMs) > 0 ? new Date(Number(resetAt)).toLocaleString() : '';
+      const tip = cd
+        ? (lang === 'zh' ? cd + ' 后重置' + (exactTm ? '（' + exactTm + '）' : '') : 'resets in ' + cd + (exactTm ? ' (' + exactTm + ')' : ''))
+        : '';
       return '<div class="mq-slot" title="' + esc(tip) + '">' +
         '<div class="mq-slot-top"><span>' + esc(winLbl) + (cd ? ' ' + esc(cd) : '') + '</span><strong class="mono ' + cls + '">' + esc(valStr) + '</strong></div>' +
         '<div class="mq-track"><div class="mq-fill ' + cls + '" style="width:' + (hasVal ? Math.max(0, Math.min(100, Number(pct))) : 0) + '%"></div></div>' +
@@ -4310,12 +4313,12 @@ function renderBoard(d) {
       k4Body.innerHTML =
         '<div class="mq-bars">' +
           '<div class="mq-row"><span class="mq-fam">Gemini</span>' +
-            renderSlot('5h', g.fiveHourPct, g.fiveHourResetInMs) +
-            renderSlot(wkLbl, g.weeklyPct, g.weeklyResetInMs) +
+            renderSlot('5h', g.fiveHourPct, g.fiveHourResetInMs, g.fiveHourResetAt) +
+            renderSlot(wkLbl, g.weeklyPct, g.weeklyResetInMs, g.weeklyResetAt) +
           '</div>' +
           '<div class="mq-row"><span class="mq-fam">3P</span>' +
-            renderSlot('5h', tp.fiveHourPct, tp.fiveHourResetInMs) +
-            renderSlot(wkLbl, tp.weeklyPct, tp.weeklyResetInMs) +
+            renderSlot('5h', tp.fiveHourPct, tp.fiveHourResetInMs, tp.fiveHourResetAt) +
+            renderSlot(wkLbl, tp.weeklyPct, tp.weeklyResetInMs, tp.weeklyResetAt) +
           '</div>' +
         '</div>';
     }
@@ -4335,9 +4338,15 @@ function renderBoard(d) {
       } else if (mq.syncMode === 'reconciled' && mq.contributorCount > 1) {
         subBits.push(lang === 'zh' ? mq.contributorCount + ' 人协同校准' : mq.contributorCount + '-way reconciled');
       }
-      if (mq.stale) subBits.push(lang === 'zh' ? '缓存偏旧 · 待后台刷新' : 'Stale · awaiting auto-refresh');
-      else if (g.weeklyResetInMs) subBits.push((lang === 'zh' ? '周重置 ' : 'Wk reset ') + fmtResetCountdown(g.weeklyResetInMs));
-      else if (!mq.syncMode || mq.syncMode === 'master') subBits.push(lang === 'zh' ? '主号实时同步' : 'Synced from master');
+      if (mq.stale) {
+        subBits.push(lang === 'zh' ? '缓存偏旧 · 待后台刷新' : 'Stale · awaiting auto-refresh');
+      } else {
+        if (next5h) subBits.push('5h ' + fmtResetTimeShort(next5h.resetAt, false));
+        if (nextWk) subBits.push((lang === 'zh' ? '周 ' : 'Wk ') + fmtResetTimeShort(nextWk.resetAt, true));
+        if (!next5h && !nextWk && (!mq.syncMode || mq.syncMode === 'master')) {
+          subBits.push(lang === 'zh' ? '主号实时同步' : 'Synced from master');
+        }
+      }
       k4Sub.style.color = mq.status === 'limited' ? 'var(--danger)' : (mq.status === 'low' || mq.stale ? 'var(--warn)' : 'var(--muted)');
       k4Sub.textContent = subBits.join(' · ');
     }

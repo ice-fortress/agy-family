@@ -2,6 +2,11 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.22] - 2026-12-02
+
+### Changed
+- **Centered member table metric columns (`packages/server-core/src/ui.mjs`)**: Center-aligned the last three columns of the family members table (`使用占比`, `Tokens / 轮次`, `主要模型与端`) across headers, cell content, wrapped secondary captions, and loading skeletons.
+
 ## [0.6.21] - 2026-12-02
 
 ### Changed

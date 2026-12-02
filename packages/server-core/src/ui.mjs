@@ -1230,8 +1230,9 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   .sort-ind { display: inline-block; margin-left: 3px; font-size: 10px; color: var(--primary); }
   .sort-ind:empty { display: none; }
   th:first-child, td:first-child { padding-left: 16px; }
-  th:last-child, td:last-child { padding-right: 16px; padding-left: 18px; }
+  th:last-child, td:last-child { padding-right: 16px; padding-left: 12px; }
   th.r, td.r { text-align: right; }
+  th.c, td.c { text-align: center; }
   th.col-cap { width: 180px; }
   th.col-share { width: 118px; }
   th.col-tok { width: 150px; }
@@ -1322,6 +1323,12 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
+    gap: 1px 7px;
+  }
+  td.c .sub-cell {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
     gap: 1px 7px;
   }
   .model-cell-main { font-size: 13px; font-weight: 500; line-height: 1.35; color: var(--ink); word-break: break-word; }
@@ -2359,7 +2366,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.21 · 点击查看更新方式">v0.6.21</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.22 · 点击查看更新方式">v0.6.22</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2509,9 +2516,9 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
             <tr id="memberTableHead">
               <th class="sortable" data-sort="active"><span data-i18n="colMember">家庭成员</span><span class="sort-ind"></span></th>
               <th class="col-cap sortable" data-sort="cap"><span data-i18n="colCap">分配份额与进度</span><span class="sort-ind"></span></th>
-              <th class="col-share r sortable active-sort" data-sort="usd"><span data-i18n="colUsd">使用占比</span><span class="sort-ind">↓</span></th>
-              <th class="col-tok r sortable" data-sort="tokens"><span data-i18n="colTokens">Tokens / 轮次</span><span class="sort-ind"></span></th>
-              <th class="col-model" data-i18n="colMix">主要模型与端</th>
+              <th class="col-share c sortable active-sort" data-sort="usd"><span data-i18n="colUsd">使用占比</span><span class="sort-ind">↓</span></th>
+              <th class="col-tok c sortable" data-sort="tokens"><span data-i18n="colTokens">Tokens / 轮次</span><span class="sort-ind"></span></th>
+              <th class="col-model c" data-i18n="colMix">主要模型与端</th>
             </tr>
           </thead>
           <tbody id="memberRows"></tbody>
@@ -2555,7 +2562,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono" id="footerVersion">agy-family v0.6.21 · MIT</span>
+    <span class="mono" id="footerVersion">agy-family v0.6.22 · MIT</span>
   </footer>
 </main>
 
@@ -2589,7 +2596,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.21</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.22</div>
       </div>
     </aside>
 
@@ -3183,12 +3190,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.21');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.22');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.21';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.22';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3205,7 +3212,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.21').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.22').replace(/^v/i, '').trim();
   const upgradeCmd = 'npm i -g agy-family@latest && agy-family hook on && agy-family sync';
   if (lang === 'zh') {
     el.innerHTML =
@@ -3341,9 +3348,9 @@ function renderInitialSkeleton() {
       '<tr>' +
         '<td><div class="member-cell"><span class="skel" style="width:8px;height:8px;border-radius:50%"></span><div><div class="skel" style="width:110px;height:13px;margin-bottom:6px"></div><div class="skel" style="width:74px;height:10px"></div></div></div></td>' +
         '<td><div class="meter-box"><div class="skel" style="width:100%;height:10px;margin-bottom:6px"></div><div class="skel" style="width:100%;height:5px;border-radius:999px"></div></div></td>' +
-        '<td class="r"><div class="skel" style="display:block;margin-left:auto;width:46px;height:14px;margin-bottom:5px"></div><div class="skel" style="display:block;margin-left:auto;width:64px;height:10px"></div></td>' +
-        '<td class="r"><div class="skel" style="display:block;margin-left:auto;width:60px;height:14px;margin-bottom:5px"></div><div class="skel" style="display:block;margin-left:auto;width:76px;height:10px"></div></td>' +
-        '<td><div class="skel" style="width:120px;height:13px;margin-bottom:5px"></div><div class="skel" style="width:54px;height:10px"></div></td>' +
+        '<td class="c"><div class="skel" style="display:block;margin:0 auto 5px;width:46px;height:14px"></div><div class="skel" style="display:block;margin:0 auto;width:64px;height:10px"></div></td>' +
+        '<td class="c"><div class="skel" style="display:block;margin:0 auto 5px;width:60px;height:14px"></div><div class="skel" style="display:block;margin:0 auto;width:76px;height:10px"></div></td>' +
+        '<td class="c"><div class="skel" style="display:block;margin:0 auto 5px;width:120px;height:13px"></div><div class="skel" style="display:block;margin:0 auto;width:54px;height:10px"></div></td>' +
       '</tr>'
     ).join('');
   }
@@ -4077,9 +4084,9 @@ function renderMemberRows(d) {
         '<div class="meter-top">' + meterLeft + meterRight + '</div>' +
         '<div class="meter-track"><div class="meter-fill ' + esc(qStatus) + '" style="width:' + barW + '%"></div></div>' +
       '</div></td>' +
-      '<td class="r"><div class="spend-cell mono">' + fmtPct(m.sharePct, m.usedUsd) + '</div><div class="sub-cell mono">' + subParts.map((p) => '<span class="nw">' + esc(p) + '</span>').join('') + '</div></td>' +
-      '<td class="r"><div class="mono" style="font-weight:500">' + fmtTok(m.usedTokens) + '</div><div class="sub-cell mono"><span class="nw">' + m.steps + (lang === 'zh' ? ' 轮' : ' steps') + '</span>' + (m.cacheHitPct > 0 ? '<span class="nw">' + m.cacheHitPct + '% ' + (lang === 'zh' ? '缓存' : 'cache') + '</span>' : '') + '</div></td>' +
-      '<td><div class="model-cell-main">' + primaryModel + '</div><div class="sub-cell mono">' + esc(clientSub) + '</div></td>' +
+      '<td class="c"><div class="spend-cell mono">' + fmtPct(m.sharePct, m.usedUsd) + '</div><div class="sub-cell mono">' + subParts.map((p) => '<span class="nw">' + esc(p) + '</span>').join('') + '</div></td>' +
+      '<td class="c"><div class="mono" style="font-weight:500">' + fmtTok(m.usedTokens) + '</div><div class="sub-cell mono"><span class="nw">' + m.steps + (lang === 'zh' ? ' 轮' : ' steps') + '</span>' + (m.cacheHitPct > 0 ? '<span class="nw">' + m.cacheHitPct + '% ' + (lang === 'zh' ? '缓存' : 'cache') + '</span>' : '') + '</div></td>' +
+      '<td class="c"><div class="model-cell-main">' + primaryModel + '</div><div class="sub-cell mono">' + esc(clientSub) + '</div></td>' +
     '</tr>';
     if (isExpanded) {
       rowHtml += '<tr class="detail-row"><td colspan="5" id="detail-cell-' + esc(m.id) + '"></td></tr>';

@@ -9,6 +9,12 @@ import {
   agyCliSettingsPath,
   buildSyncPayload,
   createSqlJsReader,
+  mapCloudCodeQuotaSummary,
+  pushSyncPayload,
+  selectCloudCodeBaseUrl,
+  CLOUD_CODE_DAILY_BASE,
+  CLOUD_CODE_PROD_BASE,
+  syncPersonalAccountQuota,
   decodeInviteInput,
   defaultDesktopAppStoragePaths,
   deriveAnonymousDeviceId,
@@ -915,6 +921,181 @@ test('zero-token background quota probe respects SHA-256 account isolation, fres
     } finally {
       rmSync(winHome, { recursive: true, force: true });
     }
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('personal Cloud Code quota maps Cockpit summary buckets and uploads them on the sync payload', async () => {
+  const fakeHome = join(tmpdir(), `agy-family-cloud-quota-${Date.now()}`);
+  mkdirSync(join(fakeHome, '.gemini'), { recursive: true });
+  const email = 'member.one@gmail.com';
+  const emailHash = hashEmailSha256(email);
+  const now = Date.UTC(2026, 11, 2, 8, 0, 0);
+  const accessToken = 'ya29.test-access-token';
+  const refreshToken = '1//test-refresh-token';
+  const clientSecret = 'test-oauth-client-secret';
+  const calls = [];
+
+  assert.deepEqual(
+    mapCloudCodeQuotaSummary({
+      groups: [
+        {
+          buckets: [
+            { bucketId: 'gemini:5h', remainingFraction: 0.42, resetTime: '2026-12-02T13:00:00Z' },
+            { bucketId: 'gemini-weekly', remainingFraction: 0.77, resetTime: '2026-12-08T00:00:00Z' },
+            { bucketId: 'claude:5h', remainingFraction: 0.15, resetTime: '2026-12-02T13:00:00Z' },
+            { bucketId: '3p-weekly', remainingFraction: 0.9, resetTime: '2026-12-08T00:00:00Z' },
+            { bucketId: 'carbon:weekly', remainingFraction: 0.1, resetTime: '2026-12-08T00:00:00Z' },
+          ],
+        },
+      ],
+    }),
+    {
+      'gemini-5h': { remaining_fraction: 0.42, reset_time: '2026-12-02T13:00:00Z' },
+      'gemini-weekly': { remaining_fraction: 0.77, reset_time: '2026-12-08T00:00:00Z' },
+      '3p-5h': { remaining_fraction: 0.15, reset_time: '2026-12-02T13:00:00Z' },
+      '3p-weekly': { remaining_fraction: 0.9, reset_time: '2026-12-08T00:00:00Z' },
+    },
+  );
+  assert.equal(selectCloudCodeBaseUrl({ env: {} }), CLOUD_CODE_DAILY_BASE);
+  assert.equal(
+    selectCloudCodeBaseUrl({ isGcpTos: true, projectId: 'proj-123', env: {} }),
+    CLOUD_CODE_PROD_BASE,
+  );
+
+  writeFileSync(
+    join(fakeHome, '.gemini', 'jetski-standalone-oauth-token'),
+    JSON.stringify({
+      id_token_email: email,
+      token: {
+        access_token: 'stale-access',
+        refresh_token: refreshToken,
+        expiry: new Date(now - 120_000).toISOString(),
+      },
+    }),
+    'utf8',
+  );
+
+  const fetchFn = async (url, opts) => {
+    calls.push({ url: String(url), method: opts.method, body: opts.body, headers: opts.headers });
+    if (String(url).includes('oauth2.googleapis.com/token')) {
+      return new Response(JSON.stringify({ access_token: accessToken, expires_in: 3600 }), { status: 200 });
+    }
+    if (String(url).endsWith('v1internal:loadCodeAssist')) {
+      return new Response(
+        JSON.stringify({
+          cloudaicompanionProject: 'proj-123',
+          paidTier: { id: 'GOOGLE_ONE_ULTRA' },
+          currentTier: { id: 'FREE', usesGcpTos: false },
+        }),
+        { status: 200 },
+      );
+    }
+    if (String(url).endsWith('v1internal:fetchAvailableModels')) {
+      return new Response(JSON.stringify({ models: {} }), { status: 200 });
+    }
+    if (String(url).endsWith('v1internal:retrieveUserQuotaSummary')) {
+      return new Response(
+        JSON.stringify({
+          groups: [
+            {
+              buckets: [
+                { bucketId: 'gemini-5h', remainingFraction: 0.42, resetTime: '2026-12-02T13:00:00Z' },
+                { bucketId: 'gemini-weekly', remainingFraction: 0.77, resetTime: '2026-12-08T00:00:00Z' },
+                { bucketId: 'claude:5h', remainingFraction: 0.15, resetTime: '2026-12-02T13:00:00Z' },
+                { bucketId: '3p-weekly', remainingFraction: 0.9, resetTime: '2026-12-08T00:00:00Z' },
+              ],
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+    return new Response('nope', { status: 404 });
+  };
+
+  try {
+    const mismatched = await syncPersonalAccountQuota({
+      home: fakeHome,
+      expectedEmailHash: hashEmailSha256('other@gmail.com'),
+      now,
+      fetchFn,
+      env: {},
+      oauthClientSecret: clientSecret,
+    });
+    assert.equal(mismatched.captured, false);
+    assert.equal(mismatched.reason, 'account-mismatch');
+    assert.equal(calls.length, 0);
+
+    const synced = await syncPersonalAccountQuota({
+      home: fakeHome,
+      expectedEmailHash: emailHash,
+      now,
+      fetchFn,
+      env: {},
+      oauthClientSecret: clientSecret,
+      platform: 'linux',
+      arch: 'x64',
+    });
+    assert.equal(synced.captured, true);
+    assert.equal(synced.quota.planTier, 'Google AI Ultra');
+    assert.equal(synced.quota.source, 'cloud-code');
+    assert.equal(synced.quota.buckets['gemini-5h'].remainingFraction, 0.42);
+    assert.equal(synced.quota.buckets['3p-5h'].remainingFraction, 0.15);
+    assert.equal(synced.quota.buckets['gemini-weekly'].remainingFraction, 0.77);
+    assert.equal(synced.quota.accountLabel, 'me***@gmail.com');
+
+    const refreshCall = calls.find((c) => c.url.includes('oauth2.googleapis.com/token'));
+    assert.ok(refreshCall);
+    assert.equal(refreshCall.body instanceof URLSearchParams, true);
+    assert.equal(refreshCall.body.get('grant_type'), 'refresh_token');
+    assert.equal(refreshCall.body.get('refresh_token'), refreshToken);
+    assert.equal(refreshCall.body.get('client_secret'), clientSecret);
+    const loadCall = calls.find((c) => c.url.endsWith('v1internal:loadCodeAssist'));
+    assert.equal(loadCall.url, `${CLOUD_CODE_DAILY_BASE}/v1internal:loadCodeAssist`);
+    assert.equal(loadCall.headers.Authorization, `Bearer ${accessToken}`);
+    assert.equal(JSON.parse(loadCall.body).mode, 'FULL_ELIGIBILITY_CHECK');
+    const summaryCall = calls.find((c) => c.url.endsWith('v1internal:retrieveUserQuotaSummary'));
+    assert.equal(summaryCall.headers.Authorization, `Bearer ${accessToken}`);
+    assert.deepEqual(JSON.parse(summaryCall.body), { project: 'proj-123' });
+
+    const cacheRaw = readFileSync(localQuotaCachePath(fakeHome), 'utf8');
+    assert.equal(cacheRaw.includes(email), false);
+    assert.equal(cacheRaw.includes(accessToken), false);
+    assert.equal(cacheRaw.includes(refreshToken), false);
+    assert.equal(cacheRaw.includes(clientSecret), false);
+
+    const { payload } = await buildSyncPayload({
+      deviceId: 'cloud_quota_dev',
+      clientKind: 'cli',
+      home: fakeHome,
+      expectedEmailHash: emailHash,
+      now: now + 1000,
+      refreshPersonalQuota: false,
+    });
+    assert.equal(payload.subscriptionQuota.source, 'cloud-code');
+    assert.equal(payload.subscriptionQuota.planTier, 'Google AI Ultra');
+    assert.equal(payload.subscriptionQuota.buckets['gemini-5h'].remainingFraction, 0.42);
+    assert.equal(payload.subscriptionQuota.buckets['3p-weekly'].remainingFraction, 0.9);
+    assert.equal(JSON.stringify(payload).includes(accessToken), false);
+
+    const pushed = [];
+    const res = await pushSyncPayload({
+      url: 'https://board.example',
+      token: 'member-board-token',
+      payload,
+      fetchFn: async (url, opts) => {
+        pushed.push({ url: String(url), body: JSON.parse(opts.body) });
+        return new Response(JSON.stringify({ ok: true, acceptedBuckets: 0 }), { status: 200 });
+      },
+    });
+    assert.equal(res.ok, true);
+    assert.equal(pushed[0].url, 'https://board.example/api/sync');
+    assert.equal(pushed[0].body.subscriptionQuota.buckets['gemini-5h'].remainingFraction, 0.42);
+    assert.equal(pushed[0].body.subscriptionQuota.buckets['3p-5h'].remainingFraction, 0.15);
+    assert.equal(JSON.stringify(pushed[0].body).includes(accessToken), false);
+    assert.equal(JSON.stringify(pushed[0].body).includes(clientSecret), false);
   } finally {
     rmSync(fakeHome, { recursive: true, force: true });
   }

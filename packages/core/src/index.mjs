@@ -1,4 +1,5 @@
 export * from './account.mjs';
+export * from './cloud-quota.mjs';
 export * from './buckets.mjs';
 export * from './invite.mjs';
 export * from './pricing.mjs';

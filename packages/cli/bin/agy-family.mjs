@@ -33,6 +33,7 @@ import {
   normalizePlanTier,
   probeLiveQuotaViaAgyCli,
   pushMasterQuotaToServer,
+  syncPersonalAccountQuota,
   pushSyncPayload,
   readLocalActiveEmailHint,
   readLocalPricingSources,
@@ -159,7 +160,7 @@ Join a Family Group (Member):
   agy-family join <agyfam://join?...> [--no-hook] [--daemon]
                                                 Join a Google Family Group board & enable /family in IDE + CLI
   agy-family sync [--dry-run] [--watch] [--full] [--refresh-quota] [--no-probe] [--quiet]
-                                                Sync local Desktop IDE + CLI numeric usage & auto-refresh live quota every 15m (0 tokens)
+                                                Sync local usage and upload personal 5h/weekly quota (Cloud Code, same calls as Cockpit Tools)
   agy-family status [--period today|7d|cycle|30d] [--group <name|index>]
                                                 View your quota progress and family leaderboard
   agy-family audit                              Inspect the exact last transmitted JSON payload
@@ -267,7 +268,51 @@ async function runMasterQuotaSync({
   return res;
 }
 
-async function runSyncOnce({ cfg, dryRun = false, fullSync = false, quiet = false, lookbackDays = 31, home = homedir() }) {
+async function runSyncOnce({
+  cfg,
+  dryRun = false,
+  fullSync = false,
+  quiet = false,
+  lookbackDays = 31,
+  home = homedir(),
+  noProbe = false,
+  forceQuota = false,
+} = {}) {
+  if (!noProbe) {
+    let personal = { captured: false, reason: 'skipped' };
+    try {
+      personal = await syncPersonalAccountQuota({
+        home,
+        expectedEmailHash: cfg.expectedEmailHash || '',
+        force: forceQuota,
+      });
+    } catch {
+      personal = { captured: false, reason: 'network' };
+    }
+    if (!quiet && forceQuota) {
+      if (personal.captured) console.log('✓ Fetched personal subscription quota via Cloud Code.');
+      else if (personal.reason && personal.reason !== 'cache-fresh') {
+        console.log(`ℹ Cloud Code quota skipped (${personal.reason}).`);
+      }
+    }
+    const haveFresh = personal.captured || personal.reason === 'cache-fresh';
+    if (!dryRun && !haveFresh && cfg?.url && cfg?.token) {
+      try {
+        const pRes = await probeLiveQuotaViaAgyCli({
+          home,
+          expectedEmailHash: cfg.expectedEmailHash || '',
+          force: forceQuota,
+        });
+        if (!quiet && forceQuota) {
+          if (pRes.captured) console.log('✓ Probed live family subscription quota via agy CLI (0 tokens).');
+          else if (!pRes.probed && pRes.reason !== 'cache-fresh') console.log(`ℹ Live quota probe skipped (${pRes.reason}).`);
+        }
+      } catch {
+        // Usage sync still runs from the local cache.
+      }
+    }
+  }
+
   const cache = fullSync ? null : readJsonSafe(scanCachePath(home));
   const prevHashes = dryRun || fullSync ? null : readJsonSafe(syncedHashesPath(home));
   const prevLedger = readJsonSafe(accountLedgerPath(home));
@@ -284,6 +329,7 @@ async function runSyncOnce({ cfg, dryRun = false, fullSync = false, quiet = fals
     accountLedger: prevLedger,
     fullSync: dryRun || fullSync,
     lookbackDays,
+    refreshPersonalQuota: false,
   });
 
   if (!scan.supported) {
@@ -580,23 +626,16 @@ async function main() {
         }
       }
       if (dryRun || hasMemberClient || !hasMasterHost) {
-        if (!dryRun && !noProbe && hasMemberClient) {
-          try {
-            const pRes = await probeLiveQuotaViaAgyCli({
-              expectedEmailHash: cfg.expectedEmailHash || '',
-              force: forceProbeNow,
-            });
-            if (!quiet && forceProbeNow) {
-              if (pRes.captured) {
-                console.log('✓ Probed live family subscription quota via agy CLI (0 tokens).');
-              } else if (!pRes.probed && pRes.reason !== 'cache-fresh') {
-                console.log(`ℹ Live quota probe skipped (${pRes.reason}).`);
-              }
-            }
-          } catch {}
-        }
         try {
-          await runSyncOnce({ cfg, dryRun, fullSync: isFirst && fullSync, quiet, lookbackDays });
+          await runSyncOnce({
+            cfg,
+            dryRun,
+            fullSync: isFirst && fullSync,
+            quiet,
+            lookbackDays,
+            noProbe,
+            forceQuota: forceProbeNow,
+          });
         } catch (err) {
           // If this machine is also syncing master quota via daemon, don't fail the whole tick on a revoked member token.
           if (hasMasterHost && quiet) return;

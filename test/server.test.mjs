@@ -1827,6 +1827,9 @@ test('Board & member detail expose serverVersion and per-device clientKind/clien
   assert.ok(html.includes('agy-family sync --refresh-quota'));
   assert.ok(html.includes('togglePricingEditorBtn'));
   assert.ok(html.includes('syncPricingBtn'));
+  assert.ok(html.includes('data-tab="notify"'));
+  assert.ok(html.includes('id="pane-notify"'));
+  assert.ok(html.includes('id="saveNotifyBtn"'));
   assert.equal(html.includes('saveMasterQuotaBtn'), false);
   assert.equal(html.includes('mqTierInput'), false);
   assert.equal(html.includes('agy-family master bind'), false);

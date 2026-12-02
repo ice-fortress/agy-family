@@ -2,6 +2,11 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.19] - 2026-12-02
+
+### Changed
+- **Dedicated Notifications tab (`packages/server-core/src/ui.mjs`)**: Split group Webhook notification settings (platform selector, HTTPS Webhook URL, dedicated Save & Test buttons) and Recent Alerts log into a standalone `通知设置 / Notifications` sidebar tab (`pane-notify`), keeping `配额与规则` and `防篡改审计` cleanly separated.
+
 ## [0.6.18] - 2026-12-02
 
 ### Added

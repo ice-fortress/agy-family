@@ -2182,7 +2182,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.18 · 点击查看更新方式">v0.6.18</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.19 · 点击查看更新方式">v0.6.19</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2378,7 +2378,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono" id="footerVersion">agy-family v0.6.18 · MIT</span>
+    <span class="mono" id="footerVersion">agy-family v0.6.19 · MIT</span>
   </footer>
 </main>
 
@@ -2406,12 +2406,13 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
           <button data-tab="members" class="active"><span data-i18n="tabMembers">家庭成员</span></button>
           <button data-tab="master"><span data-i18n="tabMaster">主号订阅</span></button>
           <button data-tab="rules"><span data-i18n="tabRules">配额与规则</span></button>
+          <button data-tab="notify"><span data-i18n="tabNotify">通知设置</span></button>
           <button data-tab="audit"><span data-i18n="tabAudit">防篡改审计</span></button>
         </nav>
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.18</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.19</div>
       </div>
     </aside>
 
@@ -2568,7 +2569,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
           </div>
 
           <details class="adv-details" id="advancedRulesDetails">
-            <summary id="advancedRulesSummary">高级设置与群通知（时区 / 预警 / 查看密码 / Webhook）</summary>
+            <summary id="advancedRulesSummary">高级设置（时区 / 预警 / 离线 / 查看密码）</summary>
             <div class="adv-details-body">
               <div class="row-2">
                 <div class="field"><label data-i18n="warnPct">份额预警比例 (%)</label><input id="setWarnPct" class="mono" type="number" min="10" max="100" /></div>
@@ -2591,23 +2592,6 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
                   <input id="setViewKey" class="mono" placeholder="留空不加密" />
                 </div>
               </div>
-              <div class="sec-h" style="margin-top:6px" data-i18n="notifySubhead">群通知（Webhook）</div>
-              <div class="row-2">
-                <div class="field">
-                  <label data-i18n="webhookTypeLbl">平台</label>
-                  <select id="setWebhookType">
-                    <option value="auto">自动识别</option>
-                    <option value="feishu">飞书 / Lark</option>
-                    <option value="dingtalk">钉钉</option>
-                    <option value="wecom">企业微信</option>
-                    <option value="telegram">Telegram</option>
-                    <option value="discord">Discord</option>
-                    <option value="generic">Generic JSON</option>
-                  </select>
-                </div>
-                <div class="field"><label>HTTPS Webhook URL</label><input id="setWebhookUrl" class="mono" placeholder="https://..." /></div>
-              </div>
-              <button class="btn btn-sm" id="testWebhookBtn" data-i18n="testWebhook">发送测试通知</button>
             </div>
           </details>
 
@@ -2617,7 +2601,38 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
           </div>
         </div>
 
-        <!-- Tab 4: Integrity Audit & Alerts -->
+        <!-- Tab 4: Notification Settings -->
+        <div class="tab-pane" id="pane-notify">
+          <div style="font-size:12px;color:var(--body);background:var(--canvas-soft);border:1px solid var(--hairline);border-radius:var(--r-md);padding:9px 12px;margin-bottom:12px;line-height:1.5" id="notifyIntro" data-i18n="notifyIntro">
+            配置飞书、钉钉、企业微信、Telegram、Discord 或自定义 HTTPS Webhook，在成员配额预警/超额、主号周额度偏低、成员离线或触发防篡改告警时自动推送群通知。
+          </div>
+          <div class="sec-h" style="margin-top:0" data-i18n="notifySubhead">群通知（Webhook）</div>
+          <div class="row-2">
+            <div class="field">
+              <label data-i18n="webhookTypeLbl">平台</label>
+              <select id="setWebhookType">
+                <option value="auto">自动识别</option>
+                <option value="feishu">飞书 / Lark</option>
+                <option value="dingtalk">钉钉</option>
+                <option value="wecom">企业微信</option>
+                <option value="telegram">Telegram</option>
+                <option value="discord">Discord</option>
+                <option value="generic">Generic JSON</option>
+              </select>
+            </div>
+            <div class="field"><label>HTTPS Webhook URL</label><input id="setWebhookUrl" class="mono" placeholder="https://..." /></div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;margin-bottom:14px;align-items:center">
+            <button type="button" class="btn btn-primary" id="saveNotifyBtn" data-i18n="saveNotify">保存通知设置</button>
+            <button type="button" class="btn btn-sm" id="testWebhookBtn" data-i18n="testWebhook">发送测试通知</button>
+            <span id="notifyMsg" class="msg-line" style="margin:0;color:var(--good)"></span>
+          </div>
+
+          <div class="sec-h" data-i18n="alertsTitle">近期通知记录</div>
+          <div id="adminAlertsList" class="log-list"></div>
+        </div>
+
+        <!-- Tab 5: Integrity Audit -->
         <div class="tab-pane" id="pane-audit">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap">
             <div class="sec-h" data-i18n="integrityTitle" style="margin:0">防篡改审计与离线巡检</div>
@@ -2628,9 +2643,6 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
           </div>
           <div id="offlineCheckMsg" class="msg-line" style="margin-top:0;margin-bottom:8px;color:var(--primary)"></div>
           <div id="adminIntegrityList" class="log-list"></div>
-
-          <div class="sec-h" data-i18n="alertsTitle">近期通知记录</div>
-          <div id="adminAlertsList" class="log-list"></div>
         </div>
       </div>
     </div>
@@ -2679,7 +2691,7 @@ const I18N = {
     ok: '份额内', warn: '略超份额', over: '超出份额', online: '在线', offline: '离线', never: '尚未同步',
     adminPanel: '家庭组管理', unlockHead: '解锁家庭组管理控制台',
     adminKeyLbl: '输入部署时生成的管理员密钥 (AGY_FAMILY_ADMIN_KEY)', unlock: '解锁控制台',
-    tabMembers: '家庭成员', tabMaster: '主号订阅', tabRules: '配额与规则', tabAudit: '防篡改审计',
+    tabMembers: '家庭成员', tabMaster: '主号订阅', tabRules: '配额与规则', tabNotify: '通知设置', tabAudit: '防篡改审计',
     addMember: '添加家庭成员', name: '成员姓名 / 昵称', roleLbl: '家庭组角色', roleMember: '家庭成员', roleManager: '主号（家庭组管理员）',
     roleManagerShort: '主号', color: '标识色',
     quotaPctLbl: '配额比例 (%) · 留空自动均分',
@@ -2698,6 +2710,8 @@ const I18N = {
     tzLbl: '统计时区',
     viewKeyLbl: '家庭组查看密码（留空则公开，新邀请码自动携带）',
     notifySubhead: '群通知（Webhook）', webhookTypeLbl: '平台',
+    notifyIntro: '配置飞书、钉钉、企业微信、Telegram、Discord 或自定义 HTTPS Webhook，在成员配额预警/超额、主号周额度偏低、成员离线或触发防篡改告警时自动推送群通知。',
+    saveNotify: '保存通知设置',
     integrityTitle: '防篡改审计与离线巡检', checkOffline: '立即检查离线', clearIntegrity: '清空记录',
     alertsTitle: '近期通知记录',
     save: '保存配置', testWebhook: '发送测试通知', edit: '编辑', pause: '停用', resume: '恢复',
@@ -2720,7 +2734,7 @@ const I18N = {
     ok: 'Balanced', warn: 'Above share', over: 'Over share', online: 'Online', offline: 'Offline', never: 'No sync yet',
     adminPanel: 'Family manager', unlockHead: 'Unlock Family Group Console',
     adminKeyLbl: 'Enter your manager secret (AGY_FAMILY_ADMIN_KEY)', unlock: 'Unlock console',
-    tabMembers: 'Members', tabMaster: 'Master quota', tabRules: 'Quotas & rules', tabAudit: 'Integrity audit',
+    tabMembers: 'Members', tabMaster: 'Master quota', tabRules: 'Quotas & rules', tabNotify: 'Notifications', tabAudit: 'Integrity audit',
     addMember: 'Add family member', name: 'Name', roleLbl: 'Role', roleMember: 'Family member', roleManager: 'Master (Family Manager)',
     roleManagerShort: 'Master', color: 'Color',
     quotaPctLbl: 'Quota share (%) · blank = auto-equal',
@@ -2739,6 +2753,8 @@ const I18N = {
     tzLbl: 'Timezone',
     viewKeyLbl: 'Family group view key (optional; auto-carried in new invites)',
     notifySubhead: 'Group notifications (Webhook)', webhookTypeLbl: 'Platform',
+    notifyIntro: 'Configure Feishu, DingTalk, WeCom, Telegram, Discord, or a custom HTTPS webhook to receive quota warnings, low master quota alerts, offline reminders, and integrity events.',
+    saveNotify: 'Save notification settings',
     integrityTitle: 'Integrity audit & offline check', checkOffline: 'Check offline now', clearIntegrity: 'Clear log',
     alertsTitle: 'Recent alerts',
     save: 'Save changes', testWebhook: 'Send test alert', edit: 'Edit', pause: 'Pause', resume: 'Resume',
@@ -2922,7 +2938,7 @@ async function copyText(str) {
 }
 
 function updateAdminHeaderTitle() {
-  const map = { members: 'tabMembers', master: 'tabMaster', rules: 'tabRules', audit: 'tabAudit' };
+  const map = { members: 'tabMembers', master: 'tabMaster', rules: 'tabRules', notify: 'tabNotify', audit: 'tabAudit' };
   const el = document.getElementById('adminActiveTitle');
   if (el) el.textContent = hasAdminAuth() ? t(map[currentAdminTab] || 'adminPanel') : t('adminPanel');
 }
@@ -2962,7 +2978,7 @@ function applyI18n() {
   const tpBtn = document.getElementById('togglePricingEditorBtn');
   if (tpBtn) tpBtn.textContent = lang === 'zh' ? '查看 / 自定义单价' : 'View / Edit rates';
   const advSum = document.getElementById('advancedRulesSummary');
-  if (advSum) advSum.textContent = lang === 'zh' ? '高级设置与群通知（时区 / 预警 / 查看密码 / Webhook）' : 'Advanced & Notifications (Timezone / Warn / View Key / Webhook)';
+  if (advSum) advSum.textContent = lang === 'zh' ? '高级设置（时区 / 预警 / 离线 / 查看密码）' : 'Advanced (Timezone / Warn / Offline / View Key)';
   const mqDesc = document.getElementById('masterCliGuideDesc');
   if (mqDesc) {
     mqDesc.textContent = lang === 'zh'
@@ -2981,12 +2997,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.18');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.19');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.18';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.19';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3003,7 +3019,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.18').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.19').replace(/^v/i, '').trim();
   const upgradeCmd = 'npm i -g agy-family@latest && agy-family hook on && agy-family sync';
   if (lang === 'zh') {
     el.innerHTML =
@@ -5710,8 +5726,6 @@ document.getElementById('saveSettingsBtn').addEventListener('click', async () =>
           syncIntervalSeconds: Number(document.getElementById('setSyncInterval').value),
           timezoneOffsetMin: Number(document.getElementById('setTimezone').value),
           boardViewKey: nextViewKey,
-          webhookType: document.getElementById('setWebhookType').value,
-          webhookUrl: document.getElementById('setWebhookUrl').value.trim(),
         }),
       });
       if (nextViewKey) {
@@ -5725,6 +5739,31 @@ document.getElementById('saveSettingsBtn').addEventListener('click', async () =>
     } catch (e) {
       msg.style.color = 'var(--danger)';
       msg.textContent = e.message;
+    }
+  });
+});
+document.getElementById('saveNotifyBtn')?.addEventListener('click', async () => {
+  const btn = document.getElementById('saveNotifyBtn');
+  const msg = document.getElementById('notifyMsg');
+  await withBtnLoading(btn, async () => {
+    try {
+      await adminReq('/api/admin/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          webhookType: document.getElementById('setWebhookType').value,
+          webhookUrl: document.getElementById('setWebhookUrl').value.trim(),
+        }),
+      });
+      if (msg) {
+        msg.style.color = 'var(--good)';
+        msg.textContent = lang === 'zh' ? '已保存' : 'Saved';
+      }
+      showToast(lang === 'zh' ? '通知设置已保存' : 'Notification settings saved');
+    } catch (e) {
+      if (msg) {
+        msg.style.color = 'var(--danger)';
+        msg.textContent = e.message;
+      }
     }
   });
 });
@@ -5748,11 +5787,21 @@ document.getElementById('syncPricingBtn')?.addEventListener('click', async () =>
 
 document.getElementById('testWebhookBtn').addEventListener('click', async () => {
   const btn = document.getElementById('testWebhookBtn');
+  const msg = document.getElementById('notifyMsg');
   await withBtnLoading(btn, async () => {
-    const res = await adminReq('/api/admin/webhook-test', { method: 'POST' });
-    const msg = document.getElementById('settingsMsg');
-    msg.style.color = res.sent ? 'var(--good)' : 'var(--danger)';
-    msg.textContent = res.sent ? (lang === 'zh' ? '测试通知已发送' : 'Test alert sent') : (res.error || res.reason || 'Failed');
+    try {
+      const res = await adminReq('/api/admin/webhook-test', { method: 'POST' });
+      if (msg) {
+        msg.style.color = res.sent ? 'var(--good)' : 'var(--danger)';
+        msg.textContent = res.sent ? (lang === 'zh' ? '测试通知已发送' : 'Test alert sent') : (res.error || res.reason || 'Failed');
+      }
+      if (res.sent) showToast(lang === 'zh' ? '测试通知已发送' : 'Test alert sent');
+    } catch (e) {
+      if (msg) {
+        msg.style.color = 'var(--danger)';
+        msg.textContent = e.message;
+      }
+    }
   });
 });
 

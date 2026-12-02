@@ -1824,6 +1824,10 @@ test('Board & member detail expose serverVersion and per-device clientKind/clien
   assert.ok(html.includes('renderClientVersionTag'));
   assert.ok(html.includes('detail-kv-grid'));
   assert.ok(html.includes('detail-audit-box'));
+  assert.ok(html.includes('agy-family sync --refresh-quota'));
+  assert.equal(html.includes('saveMasterQuotaBtn'), false);
+  assert.equal(html.includes('mqTierInput'), false);
+  assert.equal(html.includes('agy-family master bind'), false);
   db.close();
 });
 

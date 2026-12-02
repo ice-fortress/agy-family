@@ -2,6 +2,12 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.17] - 2026-12-02
+
+### Changed
+- **Fast subscription quota sync (`packages/core/src/cloud-quota.mjs`, `packages/cli/src/hook.mjs`, `packages/cli/bin/agy-family.mjs`)**: `syncPersonalAccountQuota` now follows the board-configured `syncIntervalSeconds` instead of a hardcoded 15-minute cooldown, so 5h / weekly subscription quota refreshes at the same pace as usage sync. `/family sync` and `/family join` force an immediate personal quota refresh and persist the board's sync interval locally; `agy-family master sync` also uses keychain + Cloud Code quota refresh before falling back to the headless CLI probe.
+- **Simplified Master Subscription tab (`packages/server-core/src/ui.mjs`)**: Removed the redundant manual quota calibration form and the outdated `agy-family master bind` guide card. Kept the live 4-pool quota overview, Clear action, and a single immediate-sync command card (`agy-family sync --refresh-quota`).
+
 ## [0.6.16] - 2026-12-02
 
 ### Removed

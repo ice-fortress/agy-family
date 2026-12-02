@@ -38,6 +38,7 @@ import {
   readAntigravitySystemCredentialSecret,
   readLocalActiveEmailHint,
   readLocalAntigravityCredential,
+  rememberServerSyncInterval,
   resolveModelEnum,
   shouldAutoProbeQuota,
   uninstallStatusLineTap,
@@ -1123,6 +1124,36 @@ test('Desktop-IDE-only members refresh quota from the OS keychain using the embe
     assert.ok(refreshCall, 'expected an OAuth refresh call');
     assert.equal(refreshCall.body.get('refresh_token'), refreshToken);
     assert.equal(refreshCall.body.get('client_secret'), ANTIGRAVITY_OAUTH_CLIENT_SECRET);
+
+    // 4. Subsequent Cloud Code quota refreshes follow the board's sync interval instead of a 15m lock.
+    rememberServerSyncInterval({ home: fakeHome, intervalSeconds: 15, now });
+    const countBefore = calls.length;
+    const skipped = await syncPersonalAccountQuota({
+      home: fakeHome,
+      expectedEmailHash: emailHash,
+      now: now + 5_000,
+      fetchFn,
+      env: {},
+      platform: 'linux',
+      arch: 'x64',
+      credential: cred,
+    });
+    assert.equal(skipped.captured, false);
+    assert.equal(skipped.reason, 'cache-fresh');
+    assert.equal(calls.length, countBefore);
+
+    const refreshedFast = await syncPersonalAccountQuota({
+      home: fakeHome,
+      expectedEmailHash: emailHash,
+      now: now + 16_000,
+      fetchFn,
+      env: {},
+      platform: 'linux',
+      arch: 'x64',
+      credential: cred,
+    });
+    assert.equal(refreshedFast.captured, true);
+    assert.ok(calls.length > countBefore, 'expected fast refresh after board sync interval elapsed');
   } finally {
     rmSync(fakeHome, { recursive: true, force: true });
   }

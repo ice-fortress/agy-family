@@ -17,9 +17,11 @@ import {
   getOrCreateSharedDeviceId,
   hashEmailSha256,
   inspectStatusLineTap,
+  noteAutoSyncCompleted,
   pushSyncPayload,
   readLocalActiveEmailHint,
   readMasterConfig,
+  rememberServerSyncInterval,
   requestWebLoginTicket,
   claimAutoSyncSlot,
   writeActiveAccountCache,
@@ -741,7 +743,7 @@ export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(),
   const { payload, scan, nextSyncedHashes, nextAccountLedger } = await buildSyncPayload({
     deviceId,
     clientKind: 'cli',
-    clientVersion: '0.6.16',
+    clientVersion: '0.6.17',
     home,
     fileCache: cache,
     syncedHashes: prevHashes,
@@ -749,6 +751,7 @@ export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(),
     accountLedger: prevLedger,
     fullSync,
     lookbackDays,
+    forcePersonalQuota: true,
   });
   if (!scan.supported) {
     throw new Error('Local SQLite reader unavailable (requires Node.js >= 22.13).');
@@ -762,6 +765,8 @@ export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(),
   const res = await pushSyncPayload({ url: cfg.url, token: cfg.token, payload, fetchFn });
   writeJsonAtomic(syncedHashesPath, nextSyncedHashes, 0o600);
   writeJsonAtomic(lastResPath, res, 0o600);
+  rememberServerSyncInterval({ home, intervalSeconds: res?.syncIntervalSeconds });
+  noteAutoSyncCompleted({ home });
 
   if (res?.member) {
     const serverExpected = res.member.expectedEmailHash || '';

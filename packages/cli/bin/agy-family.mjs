@@ -74,7 +74,7 @@ import {
   upsertHostEntry,
 } from '../src/host.mjs';
 
-const CLI_VERSION = '0.6.16';
+const CLI_VERSION = '0.6.17';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 const PACKAGE_ROOT = resolve(dirname(THIS_CLI_PATH), '..', '..', '..');
 
@@ -231,20 +231,35 @@ async function runMasterQuotaSync({
   if (!mCfg || !targetUrl || !targetKey) return null;
 
   if (!noProbe) {
+    let personal = { captured: false, reason: 'skipped' };
     try {
-      const probeRes = await probeLiveQuotaViaAgyCli({
+      personal = await syncPersonalAccountQuota({
         home,
         expectedEmailHash: mCfg.emailHash || '',
         force: refresh,
       });
-      if (!quiet && refresh && probeRes.probed) {
-        if (probeRes.captured) {
-          console.log('✓ Probed live master subscription quota via agy CLI (0 tokens).');
-        } else {
-          console.warn(`! Live quota probe did not return data (${probeRes.reason}); using cached value if available.`);
+    } catch {
+      personal = { captured: false, reason: 'network' };
+    }
+    const haveFresh = personal.captured || personal.reason === 'cache-fresh';
+    if (!haveFresh) {
+      try {
+        const probeRes = await probeLiveQuotaViaAgyCli({
+          home,
+          expectedEmailHash: mCfg.emailHash || '',
+          force: refresh,
+        });
+        if (!quiet && refresh && probeRes.probed) {
+          if (probeRes.captured) {
+            console.log('✓ Probed live master subscription quota via agy CLI (0 tokens).');
+          } else {
+            console.warn(`! Live quota probe did not return data (${probeRes.reason}); using cached value if available.`);
+          }
         }
-      }
-    } catch {}
+      } catch {}
+    } else if (!quiet && refresh && personal.captured) {
+      console.log('✓ Fetched live master subscription quota via Cloud Code.');
+    }
   }
 
   const quota = extractLocalSubscriptionQuota({ home, masterConfig: mCfg });

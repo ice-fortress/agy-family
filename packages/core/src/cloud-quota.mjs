@@ -5,8 +5,7 @@
 //   POST {base}/v1internal:retrieveUserQuotaSummary
 // Auth is the signed-in account's own access token from the local agy credential file.
 // Tokens and the OAuth client secret are never written to the quota cache, the sync payload, or logs.
-// The installed-app client secret is NOT embedded here. Refresh uses AGY_OAUTH_CLIENT_SECRET
-// (or client_secret already present in the local credential JSON) together with the public client id.
+// Refresh uses the installed-app OAuth client id/secret (overridable via AGY_OAUTH_CLIENT_SECRET or local credential JSON).
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -14,11 +13,11 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { hashEmailSha256, normalizeEmail, normalizeSha256Hex } from './account.mjs';
 import {
-  DEFAULT_QUOTA_PROBE_MIN_AGE_MS,
   ingestStatusLineQuotaPayload,
   readLocalQuotaCache,
   resolvePowerShellBinary,
 } from './quota.mjs';
+import { resolveSyncIntervalSeconds } from './sync-interval.mjs';
 
 export const CLOUD_CODE_DAILY_BASE = 'https://daily-cloudcode-pa.googleapis.com';
 export const CLOUD_CODE_PROD_BASE = 'https://cloudcode-pa.googleapis.com';
@@ -311,7 +310,7 @@ function buildMetadata(platform, arch, projectId) {
     ideName: 'antigravity',
     ideType: 'ANTIGRAVITY',
     ideVersion: DEFAULT_IDE_VERSION,
-    pluginVersion: '0.6.16',
+    pluginVersion: '0.6.17',
     platform: platformEnum(osName, archName),
     updateChannel: 'stable',
     pluginType: 'GEMINI',
@@ -400,6 +399,7 @@ async function refreshAccessToken({ refreshToken, clientId, clientSecret, fetchF
 }
 
 function cacheIsFresh(home, expectedEmailHash, now, minAgeMs) {
+  if (!Number.isFinite(minAgeMs) || minAgeMs <= 0) return false;
   const cache = readLocalQuotaCache({ home });
   if (!cache?.accounts) return false;
   const key = normalizeSha256Hex(expectedEmailHash) || cache.lastAccountKey || '';
@@ -560,7 +560,7 @@ export async function syncPersonalAccountQuota({
   expectedEmailHash = '',
   now = Date.now(),
   force = false,
-  minAgeMs = DEFAULT_QUOTA_PROBE_MIN_AGE_MS,
+  minAgeMs = undefined,
   fetchFn = globalThis.fetch,
   env = process.env,
   platform = process.platform,
@@ -569,8 +569,12 @@ export async function syncPersonalAccountQuota({
   oauthClientSecret = '',
   credential = undefined,
 } = {}) {
+  const effectiveMinAgeMs =
+    minAgeMs !== undefined && minAgeMs !== null
+      ? Math.max(0, Number(minAgeMs) || 0)
+      : resolveSyncIntervalSeconds({ home }) * 1000;
   const expected = normalizeSha256Hex(expectedEmailHash);
-  if (!force && cacheIsFresh(home, expected, now, minAgeMs)) {
+  if (!force && cacheIsFresh(home, expected, now, effectiveMinAgeMs)) {
     return { captured: false, reason: 'cache-fresh', quota: null };
   }
 

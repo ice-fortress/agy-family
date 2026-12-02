@@ -2182,7 +2182,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.16 · 点击查看更新方式">v0.6.16</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.17 · 点击查看更新方式">v0.6.17</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2303,7 +2303,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     <button type="button" class="kpi-card clickable" id="masterQuotaBtn">
       <div class="kpi-head">
         <span id="kpiMasterTitle" data-i18n="kpiMaster">主号订阅额度</span>
-        <span id="kpiMasterMeta" class="mono" style="font-size:11px;color:var(--primary)" data-i18n="bindMasterLink">绑定主号</span>
+        <span id="kpiMasterMeta" class="mono" style="font-size:11px;color:var(--primary)" data-i18n="bindMasterLink">立即同步</span>
       </div>
       <div id="kpiMasterBody">
         <div class="kpi-val-row"><div class="kpi-val">—</div></div>
@@ -2378,7 +2378,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono" id="footerVersion">agy-family v0.6.16 · MIT</span>
+    <span class="mono" id="footerVersion">agy-family v0.6.17 · MIT</span>
   </footer>
 </main>
 
@@ -2411,7 +2411,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.16</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.17</div>
       </div>
     </aside>
 
@@ -2496,43 +2496,15 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
           </div>
           <div id="adminMasterQuotaView"></div>
 
-          <div class="sec-h" data-i18n="masterAutoSyncHead">命令行自动同步主号订阅额度（推荐）</div>
-          <div class="guide-card" style="margin-bottom:12px">
+          <div class="sec-h" data-i18n="masterQuickSyncHead">立即同步订阅额度</div>
+          <div class="guide-card" style="margin-bottom:0">
             <div style="font-size:12px;color:var(--body);line-height:1.55" id="masterCliGuideDesc">
-              在主号电脑（或任意已登录家庭组账号的 Windows / macOS / Linux 电脑）运行下方命令，支持 <strong>CLI 对话即时采集 + 每次同步时零 Token 静默探针刷新</strong>（即使全员仅用桌面 IDE、从不开 CLI，也能从系统钥匙串读取本机凭证刷新 5h / 周余量；完全零 OAuth 密钥，自动串联保留原有状态栏）：
+              已加入家庭组的成员（桌面 IDE 与 CLI 通用）会在每次自动同步时随用量一并上传 5h / 每周订阅余量，并按「配额与规则」中的同步间隔自动刷新。如需立刻强制刷新并上传，在任意已加入电脑运行：
             </div>
             <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
-              <div class="code-block mono" style="flex:1;margin:0" id="masterCliCmd">agy-family master bind</div>
-              <button type="button" class="btn btn-sm" id="copyMasterCmdBtn">复制</button>
+              <div class="code-block mono" style="flex:1;margin:0" id="masterCliCmd">agy-family sync --refresh-quota</div>
+              <button type="button" class="btn btn-sm" id="copyMasterCmdBtn" data-i18n="copyCmd">复制</button>
             </div>
-          </div>
-
-          <div class="sec-h" data-i18n="masterManualHead">手动更新主号订阅余量（兜底校准）</div>
-          <div class="row-2">
-            <div class="field">
-              <label data-i18n="masterTierLbl">订阅套餐等级</label>
-              <select id="mqTierInput">
-                <option value="Google AI Ultra">Google AI Ultra</option>
-                <option value="Google AI Pro">Google AI Pro</option>
-                <option value="Free">Free</option>
-              </select>
-            </div>
-            <div class="field">
-              <label data-i18n="masterLabelLbl">主号邮箱 / 备注（选填）</label>
-              <input id="mqLabelInput" class="mono" placeholder="如：主号 · cl***@gmail.com" />
-            </div>
-          </div>
-          <div class="row-2">
-            <div class="field"><label>Gemini 5h 剩余 (%)</label><input id="mqG5Input" class="mono" type="number" min="0" max="100" step="1" placeholder="如：80" /></div>
-            <div class="field"><label>Gemini 周剩余 (%)</label><input id="mqGwInput" class="mono" type="number" min="0" max="100" step="1" placeholder="如：45" /></div>
-          </div>
-          <div class="row-2">
-            <div class="field"><label>Claude / 3P 5h 剩余 (%)</label><input id="mqTp5Input" class="mono" type="number" min="0" max="100" step="1" placeholder="如：100" /></div>
-            <div class="field"><label>Claude / 3P 周剩余 (%)</label><input id="mqTpwInput" class="mono" type="number" min="0" max="100" step="1" placeholder="如：100" /></div>
-          </div>
-          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-            <button type="button" class="btn btn-primary" id="saveMasterQuotaBtn" data-i18n="saveMasterQuota">更新主号订阅额度</button>
-            <span id="masterQuotaMsg" class="msg-line" style="margin:0;color:var(--good)"></span>
           </div>
         </div>
 
@@ -2712,7 +2684,7 @@ const I18N = {
     srcAll: '全部', srcIde: '桌面 IDE', chart24h: '24 小时', chartDaily: '按日走势',
     planCostLbl: '月订阅总费（可选，按占比算分摊）', planCurLbl: '费用货币',
     guideBtn: '加入指南', admin: '家庭组管理', exportCsv: '导出 CSV', lock: '锁定退出',
-    heroSpend: '家庭组总用量', kpiQuota: '配额状态', kpiCache: '缓存命中与端侧', kpiMaster: '主号订阅额度', bindMasterLink: '绑定主号',
+    heroSpend: '家庭组总用量', kpiQuota: '配额状态', kpiCache: '缓存命中与端侧', kpiMaster: '主号订阅额度', bindMasterLink: '立即同步',
     membersPanelTitle: '家庭组成员配额与使用占比',
     colMember: '家庭成员', colCap: '分配份额与进度', colUsd: '使用占比', colTokens: 'Tokens / 轮次', colMix: '主要模型与端',
     hourlyTitle: '最近 24 小时用量占比节律',
@@ -2731,9 +2703,7 @@ const I18N = {
     acctVerified: '✓ 家庭组号', acctMismatch: '非家庭组号 · 免计', acctPending: '待核验',
     genInvite: '创建成员并生成邀请码', memberList: '已添加成员',
     masterQuotaHead: '主号实时订阅额度', clearMasterQuota: '清除记录',
-    masterAutoSyncHead: '命令行自动同步主号订阅额度（推荐）',
-    masterManualHead: '手动更新主号订阅余量（兜底校准）',
-    masterTierLbl: '订阅套餐等级', masterLabelLbl: '主号邮箱 / 备注（选填）', saveMasterQuota: '更新主号订阅额度',
+    masterQuickSyncHead: '立即同步订阅额度', copyCmd: '复制',
     rulesNote: '遵循 Google 家庭组规则（最多 6 人：1 位主号 + 最多 5 位家庭成员）。按「组内使用占比 (%) vs 分配份额 (%)」核算成员比例，主号实时同步套餐 5h / 周剩余额度。',
     boardNameLbl: '家庭组看板名称', accessModeLbl: '看板访问权限',
     maskEmailLbl: '页面邮箱显示', maskIpLbl: '页面 IP 显示',
@@ -2756,7 +2726,7 @@ const I18N = {
     srcAll: 'All', srcIde: 'IDE', chart24h: '24h', chartDaily: 'Daily',
     planCostLbl: 'Monthly plan cost (optional, split by %)', planCurLbl: 'Currency',
     guideBtn: 'How to join', admin: 'Manage family', exportCsv: 'Export CSV', lock: 'Lock',
-    heroSpend: 'Family group usage', kpiQuota: 'Quota status', kpiCache: 'Cache & clients', kpiMaster: 'Master subscription', bindMasterLink: 'Bind master',
+    heroSpend: 'Family group usage', kpiQuota: 'Quota status', kpiCache: 'Cache & clients', kpiMaster: 'Master subscription', bindMasterLink: 'Sync now',
     membersPanelTitle: 'Family members & quota shares',
     colMember: 'Family member', colCap: 'Quota & progress', colUsd: 'Usage share', colTokens: 'Tokens / steps', colMix: 'Primary model & client',
     hourlyTitle: '24-hour usage share rhythm',
@@ -2775,9 +2745,7 @@ const I18N = {
     acctVerified: '✓ Family acct', acctMismatch: 'Other acct · paused', acctPending: 'Acct pending',
     genInvite: 'Add member & generate invite', memberList: 'Current members',
     masterQuotaHead: 'Live Master Subscription Quota', clearMasterQuota: 'Clear',
-    masterAutoSyncHead: 'Auto-sync Master Quota via CLI (Recommended)',
-    masterManualHead: 'Manual Master Quota Calibration',
-    masterTierLbl: 'Subscription tier', masterLabelLbl: 'Master email / label (optional)', saveMasterQuota: 'Update master quota',
+    masterQuickSyncHead: 'Sync Quota Now', copyCmd: 'Copy',
     rulesNote: 'Follows Google Family Group rules (up to 6 people: 1 master + 5 members). Shares are evaluated in percentages (%), while the master account syncs live 5h / weekly subscription quota.',
     boardNameLbl: 'Board title', accessModeLbl: 'Board access mode',
     maskEmailLbl: 'Board email visibility', maskIpLbl: 'Board IP visibility',
@@ -3012,6 +2980,12 @@ function applyI18n() {
   if (tpBtn) tpBtn.textContent = lang === 'zh' ? '查看 / 自定义单价' : 'View / Edit rates';
   const advSum = document.getElementById('advancedRulesSummary');
   if (advSum) advSum.textContent = lang === 'zh' ? '高级设置与群通知（时区 / 预警 / 查看密码 / Webhook）' : 'Advanced & Notifications (Timezone / Warn / View Key / Webhook)';
+  const mqDesc = document.getElementById('masterCliGuideDesc');
+  if (mqDesc) {
+    mqDesc.textContent = lang === 'zh'
+      ? '已加入家庭组的成员（桌面 IDE 与 CLI 通用）会在每次自动同步时随用量一并上传 5h / 每周订阅余量，并按「配额与规则」中的同步间隔自动刷新。如需立刻强制刷新并上传，在任意已加入电脑运行：'
+      : 'Enrolled members (Desktop IDE & CLI) automatically upload 5h / weekly subscription quota on each sync at the board sync interval. To force an immediate refresh right now, run on any enrolled machine:';
+  }
   const arSel = document.getElementById('autoRefreshSelect');
   if (arSel) {
     arSel.title = lang === 'zh' ? '页面自动刷新间隔' : 'Auto-refresh interval';
@@ -3024,12 +2998,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.16');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.17');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.16';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.17';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3046,7 +3020,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.16').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.17').replace(/^v/i, '').trim();
   const upgradeCmd = 'npm i -g agy-family@latest && agy-family hook on && agy-family sync';
   if (lang === 'zh') {
     el.innerHTML =
@@ -4492,8 +4466,8 @@ async function loadAdmin() {
       mqView.innerHTML =
         '<div style="padding:12px;border-radius:var(--r-md);background:var(--canvas-soft);border:1px dashed var(--hairline-strong);font-size:12px;color:var(--muted);margin-bottom:12px">' +
           (lang === 'zh'
-            ? '尚未同步主号订阅额度。请使用下方命令行一键绑定主号，或手动填写当前 5h / 周剩余比例。'
-            : 'No master subscription quota synced yet. Bind your master account via CLI below or enter values manually.') +
+            ? '尚未收到订阅额度快照。主号或任一已核验成员同步一次后会自动显示，或运行下方命令立即刷新。'
+            : 'No subscription quota synced yet. It appears automatically after any verified member syncs, or run the command below to refresh now.') +
         '</div>';
     } else {
       const g = mq.gemini || {};
@@ -4536,15 +4510,6 @@ async function loadAdmin() {
           gaugeCard('Claude / 3P · 5h', tp.fiveHourPct, tp.fiveHourResetAt, tp.fiveHourResetInMs) +
           gaugeCard(lang === 'zh' ? 'Claude / 3P · 每周' : 'Claude / 3P · Weekly', tp.weeklyPct, tp.weeklyResetAt, tp.weeklyResetInMs) +
         '</div>';
-      const tierEl = document.getElementById('mqTierInput');
-      if (tierEl && mq.planTier) tierEl.value = mq.planTier;
-      const lblEl = document.getElementById('mqLabelInput');
-      if (lblEl && mq.accountLabel) lblEl.value = mq.accountLabel;
-      const setN = (id, v) => { const el = document.getElementById(id); if (el) el.value = v !== null && v !== undefined ? String(v) : ''; };
-      setN('mqG5Input', g.fiveHourPct);
-      setN('mqGwInput', g.weeklyPct);
-      setN('mqTp5Input', tp.fiveHourPct);
-      setN('mqTpwInput', tp.weeklyPct);
     }
   }
   syncCustomSelects(document.getElementById('adminOverlay') || document);
@@ -4849,10 +4814,10 @@ document.getElementById('adminMemberList').addEventListener('click', async (e) =
 });
 
 document.getElementById('copyMasterCmdBtn')?.addEventListener('click', async () => {
-  const txt = document.getElementById('masterCliCmd')?.textContent?.trim() || 'agy-family master bind';
+  const txt = document.getElementById('masterCliCmd')?.textContent?.trim() || 'agy-family sync --refresh-quota';
   try {
     await copyText(txt);
-    showToast(lang === 'zh' ? '已复制命令，在主号电脑终端粘贴执行' : 'Command copied');
+    showToast(lang === 'zh' ? '已复制立即同步命令，在终端粘贴执行即可刷新' : 'Sync command copied');
   } catch {}
 });
 
@@ -5661,54 +5626,6 @@ document.getElementById('createMemberBtn').addEventListener('click', async () =>
       await fetchBoard({ silent: true });
     } catch (e) {
       if (errEl) errEl.textContent = e.message;
-    }
-  });
-});
-document.getElementById('saveMasterQuotaBtn')?.addEventListener('click', async () => {
-  const btn = document.getElementById('saveMasterQuotaBtn');
-  const msg = document.getElementById('masterQuotaMsg');
-  const readNum = (id) => {
-    const raw = (document.getElementById(id)?.value || '').trim();
-    if (raw === '') return undefined;
-    const n = Number(raw);
-    return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : undefined;
-  };
-  const body = {
-    planTier: document.getElementById('mqTierInput')?.value || 'Google AI Ultra',
-    accountLabel: (document.getElementById('mqLabelInput')?.value || '').trim(),
-    source: 'manual',
-    observedAt: Date.now(),
-  };
-  const g5 = readNum('mqG5Input');
-  const gw = readNum('mqGwInput');
-  const tp5 = readNum('mqTp5Input');
-  const tpw = readNum('mqTpwInput');
-  if (g5 !== undefined) body.gemini5hPct = g5;
-  if (gw !== undefined) body.geminiWeeklyPct = gw;
-  if (tp5 !== undefined) body.thirdParty5hPct = tp5;
-  if (tpw !== undefined) body.thirdPartyWeeklyPct = tpw;
-  if (g5 === undefined && gw === undefined && tp5 === undefined && tpw === undefined) {
-    if (msg) {
-      msg.style.color = 'var(--danger)';
-      msg.textContent = lang === 'zh' ? '请至少填写一项剩余百分比' : 'Enter at least one remaining %';
-    }
-    return;
-  }
-  await withBtnLoading(btn, async () => {
-    try {
-      await adminReq('/api/admin/master-quota', { method: 'POST', body: JSON.stringify(body) });
-      if (msg) {
-        msg.style.color = 'var(--good)';
-        msg.textContent = lang === 'zh' ? '已更新主号订阅额度' : 'Master quota updated';
-      }
-      showToast(lang === 'zh' ? '主号订阅额度已更新' : 'Master quota updated');
-      await loadAdmin();
-      await fetchBoard({ silent: true });
-    } catch (e) {
-      if (msg) {
-        msg.style.color = 'var(--danger)';
-        msg.textContent = e.message;
-      }
     }
   });
 });

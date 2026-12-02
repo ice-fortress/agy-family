@@ -67,7 +67,7 @@
           "default": 180,
           "minimum": 60,
           "maximum": 3600,
-          "description": "Background auto-sync interval in seconds (default: 180)."
+          "description": "Ignored. The family manager sets one sync interval on the board (default 180 seconds, range 60–3600). The CLI daemon, this extension, and the Stop hook follow that value. Usage buckets and subscription quota upload in the same sync."
         },
         "agyFamily.lookbackDays": {
           "type": "number",

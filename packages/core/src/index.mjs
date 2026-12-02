@@ -8,4 +8,5 @@ export * from './protobuf.mjs';
 export * from './quota.mjs';
 export * from './scanner.mjs';
 export * from './sync.mjs';
+export * from './sync-interval.mjs';
 export * from './wal.mjs';

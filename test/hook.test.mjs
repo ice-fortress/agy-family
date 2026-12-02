@@ -291,3 +291,43 @@ test('handleStop follows the board sync interval (default 180s) and the daemon i
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test('a 5 second board interval is installed below the old 60 second floor', () => {
+  const home = mkdtempSync(join(tmpdir(), 'agf-5s-'));
+  try {
+    const mac = installBackgroundDaemon({
+      home,
+      executable: '/bin/node',
+      cliPath: '/bin/cli.mjs',
+      intervalSeconds: 5,
+      platform: 'darwin',
+      dryRunSystemctl: true,
+    });
+    assert.equal(mac.intervalSeconds, 5);
+    assert.match(readFileSync(mac.path, 'utf8'), /<integer>5<\/integer>/);
+
+    const linux = installBackgroundDaemon({
+      home,
+      executable: '/bin/node',
+      cliPath: '/bin/cli.mjs',
+      intervalSeconds: 3,
+      platform: 'linux',
+      dryRunSystemctl: true,
+    });
+    assert.equal(linux.intervalSeconds, 5);
+    assert.match(linux.line, /sleep 5/);
+
+    const win = installBackgroundDaemon({
+      home,
+      executable: 'C:\\Program Files\\nodejs\\node.exe',
+      cliPath: 'C:\\Users\\Alice\\agy-family.mjs',
+      intervalSeconds: 5,
+      platform: 'win32',
+      dryRunSystemctl: true,
+    });
+    assert.equal(win.intervalSeconds, 5);
+    assert.match(readFileSync(win.path, 'utf8'), /WScript\.Sleep 5000/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

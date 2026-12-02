@@ -2548,7 +2548,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
           <div class="row-2">
             <div class="field">
               <label data-i18n="syncIntervalLbl">组员同步间隔（秒）</label>
-              <input id="setSyncInterval" class="mono" type="number" min="60" max="3600" step="1" />
+              <input id="setSyncInterval" class="mono" type="number" min="5" max="3600" step="1" />
             </div>
             <div class="field">
               <label data-i18n="syncIntervalHintLbl">同步说明</label>

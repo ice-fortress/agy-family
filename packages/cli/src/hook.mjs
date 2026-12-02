@@ -243,7 +243,7 @@ function clearInstalledDaemonInterval(home) {
 
 function osWakeSeconds(platform, intervalSeconds) {
   const sec = clampSyncIntervalSeconds(intervalSeconds);
-  if (platform === 'darwin') return sec;
+  if (platform === 'darwin' || sec < 60) return sec;
   const mins = Math.max(1, Math.min(60, Math.round(sec / 60)));
   return mins * 60;
 }
@@ -324,9 +324,19 @@ export function installBackgroundDaemon({
   }
 
   if (platform === 'linux') {
-    const mins = Math.max(1, Math.round(wake / 60));
     const marker = '# agy-family-sync';
-    const cronLine = `*/${mins} * * * * ${shQuote(executable)} ${shQuote(cliPath)} sync --quiet >/dev/null 2>&1 ${marker}`;
+    const once = `${shQuote(executable)} ${shQuote(cliPath)} sync --quiet`;
+    let cronLine;
+    let wakeSeconds;
+    if (sec < 60) {
+      const bursts = Math.max(1, Math.floor(55 / sec));
+      cronLine = `* * * * * i=0; while [ "$i" -lt ${bursts} ]; do ${once}; i=$((i+1)); if [ "$i" -lt ${bursts} ]; then sleep ${sec}; fi; done >/dev/null 2>&1 ${marker}`;
+      wakeSeconds = sec;
+    } else {
+      const mins = Math.max(1, Math.round(wake / 60));
+      cronLine = `*/${mins} * * * * ${once} >/dev/null 2>&1 ${marker}`;
+      wakeSeconds = mins * 60;
+    }
     if (!dryRunSystemctl) {
       let existing = '';
       try {
@@ -341,18 +351,35 @@ export function installBackgroundDaemon({
       execFileSync('crontab', ['-'], { input: `${filtered.join('\n')}\n`, stdio: ['pipe', 'ignore', 'ignore'] });
     }
     writeInstalledDaemonInterval(home, sec);
-    return { kind: 'cron', line: cronLine, intervalSeconds: sec, wakeSeconds: mins * 60 };
+    return { kind: 'cron', line: cronLine, intervalSeconds: sec, wakeSeconds };
   }
 
   if (platform === 'win32') {
-    const mins = Math.max(1, Math.min(60, Math.round(wake / 60)));
     const vbsFile = windowsDaemonScriptPath(home);
     mkdirSync(dirname(vbsFile), { recursive: true });
     const runCmd = `"${executable}" "${cliPath}" sync --quiet`;
-    const vbs =
-      `' Silent background sync launcher for agy-family (zero console window flash)\r\n` +
-      `Set sh = CreateObject("WScript.Shell")\r\n` +
-      `sh.Run "${vbsEscape(runCmd)}", 0, False\r\n`;
+    let mins;
+    let wakeSeconds;
+    let vbs;
+    if (sec < 60) {
+      const bursts = Math.max(1, Math.floor(55 / sec));
+      mins = 1;
+      wakeSeconds = sec;
+      vbs =
+        `' Silent background sync launcher for agy-family (zero console window flash)\r\n` +
+        `Set sh = CreateObject("WScript.Shell")\r\n` +
+        `For i = 1 To ${bursts}\r\n` +
+        `  sh.Run "${vbsEscape(runCmd)}", 0, True\r\n` +
+        `  If i < ${bursts} Then WScript.Sleep ${sec * 1000}\r\n` +
+        `Next\r\n`;
+    } else {
+      mins = Math.max(1, Math.min(60, Math.round(wake / 60)));
+      wakeSeconds = mins * 60;
+      vbs =
+        `' Silent background sync launcher for agy-family (zero console window flash)\r\n` +
+        `Set sh = CreateObject("WScript.Shell")\r\n` +
+        `sh.Run "${vbsEscape(runCmd)}", 0, False\r\n`;
+    }
     writeFileSync(vbsFile, vbs, 'utf8');
     const taskCmd = `wscript.exe //B //NoLogo "${vbsFile}"`;
     if (!dryRunSystemctl) {
@@ -363,7 +390,7 @@ export function installBackgroundDaemon({
       );
     }
     writeInstalledDaemonInterval(home, sec);
-    return { kind: 'schtasks', taskName: WINDOWS_TASK_NAME, path: vbsFile, command: taskCmd, intervalSeconds: sec, wakeSeconds: mins * 60 };
+    return { kind: 'schtasks', taskName: WINDOWS_TASK_NAME, path: vbsFile, command: taskCmd, intervalSeconds: sec, wakeSeconds };
   }
 
   return { kind: 'unsupported', platform };

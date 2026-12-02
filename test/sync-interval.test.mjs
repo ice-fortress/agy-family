@@ -14,11 +14,13 @@ import {
   resolveSyncIntervalSeconds,
 } from '../packages/core/src/index.mjs';
 
-test('sync interval clamps to 60–3600 and ignores a local schedule until the board has been saved', () => {
+test('sync interval clamps to 5–3600 and ignores a local schedule until the board has been saved', () => {
   assert.equal(DEFAULT_SYNC_INTERVAL_SECONDS, 180);
   assert.equal(clampSyncIntervalSeconds(undefined), 180);
   assert.equal(clampSyncIntervalSeconds(0), 180);
-  assert.equal(clampSyncIntervalSeconds(45), 60);
+  assert.equal(clampSyncIntervalSeconds(3), 5);
+  assert.equal(clampSyncIntervalSeconds(5), 5);
+  assert.equal(clampSyncIntervalSeconds(45), 45);
   assert.equal(clampSyncIntervalSeconds(180.4), 180);
   assert.equal(clampSyncIntervalSeconds(9999), 3600);
 
@@ -78,10 +80,10 @@ test('admin can set one sync interval and members receive it on POST /api/sync',
     await req('/api/admin/settings', {
       method: 'PATCH',
       headers: adminHeaders,
-      body: { syncIntervalSeconds: 10 },
+      body: { syncIntervalSeconds: 3 },
     })
   ).json();
-  assert.equal(low.settings.syncIntervalSeconds, 60);
+  assert.equal(low.settings.syncIntervalSeconds, 5);
 
   const high = await (
     await req('/api/admin/settings', {

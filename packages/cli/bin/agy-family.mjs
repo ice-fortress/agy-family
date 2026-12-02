@@ -74,7 +74,7 @@ import {
   upsertHostEntry,
 } from '../src/host.mjs';
 
-const CLI_VERSION = '0.6.17';
+const CLI_VERSION = '0.6.18';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 const PACKAGE_ROOT = resolve(dirname(THIS_CLI_PATH), '..', '..', '..');
 
@@ -1110,7 +1110,9 @@ async function main() {
     const headerExtra =
       s.quotaMode === 'pool'
         ? `Pool Used ${s.poolUsedPct ?? 0}% (${Number(s.poolTotalCredits || 0).toLocaleString()} Credits · ref $${Number(s.totalUsd || 0).toFixed(2)})`
-        : `Ref $${Number(s.totalUsd || 0).toFixed(2)}`;
+        : s.quotaMode === 'subscription'
+          ? `Weekly Quota Used ${s.poolUsedPct ?? 0}% · Ref $${Number(s.totalUsd || 0).toFixed(2)}`
+          : `Ref $${Number(s.totalUsd || 0).toFixed(2)}`;
     console.log(
       `${board.boardTitle} (${board.period}) — Online ${s.onlineCount}/${s.memberCount} (limit ${s.maxMembers || 6}) · ${headerExtra}`,
     );

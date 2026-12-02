@@ -457,9 +457,11 @@ export async function handlePreInvocation(
     const link = boardLinkFromConfig(cfg);
     if (isQuotaOver) {
       const detail =
-        member.quotaMode === 'pool'
-          ? `个人池份额已用 \`${member.quotaUsedPct}%\`（分配份额 \`${member.quotaPct}%\`）`
-          : `今日组内占比 \`${member.sharePct}%\`（分配份额 \`${member.quotaPct}%\`）`;
+        member.quotaMode === 'subscription'
+          ? `本轮周额度已用个人限额 \`${member.quotaUsedPct}%\`（占总池 \`${member.poolUsedPct}%\` / 分配份额 \`${member.quotaPct}%\`）`
+          : member.quotaMode === 'pool'
+            ? `个人池份额已用 \`${member.quotaUsedPct}%\`（分配份额 \`${member.quotaPct}%\`）`
+            : `今日组内占比 \`${member.sharePct}%\`（分配份额 \`${member.quotaPct}%\`）`;
       return buildGentleReminderResponse(
         `> **agy-family 提醒**：你的家庭组配额已超出约定比例（${detail}），建议错峰或节流以照顾家庭组共享额度。输入 \`/family\` 查看详情${link ? ` · ${link}` : ''}。`,
       );
@@ -743,7 +745,7 @@ export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(),
   const { payload, scan, nextSyncedHashes, nextAccountLedger } = await buildSyncPayload({
     deviceId,
     clientKind: 'cli',
-    clientVersion: '0.6.17',
+    clientVersion: '0.6.18',
     home,
     fileCache: cache,
     syncedHashes: prevHashes,

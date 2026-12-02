@@ -1825,9 +1825,183 @@ test('Board & member detail expose serverVersion and per-device clientKind/clien
   assert.ok(html.includes('detail-kv-grid'));
   assert.ok(html.includes('detail-audit-box'));
   assert.ok(html.includes('agy-family sync --refresh-quota'));
+  assert.ok(html.includes('togglePricingEditorBtn'));
+  assert.ok(html.includes('syncPricingBtn'));
   assert.equal(html.includes('saveMasterQuotaBtn'), false);
   assert.equal(html.includes('mqTierInput'), false);
   assert.equal(html.includes('agy-family master bind'), false);
+  assert.equal(html.includes('setResetDay'), false);
+  assert.equal(html.includes('setPlanCost'), false);
+  assert.equal(html.includes('setPlanCurrency'), false);
+  db.close();
+});
+
+test('subscription quota mode: pinned + auto-inherit 100% split, per-pool weekly limits, and automatic reset preserving history', async () => {
+  const db = createSqliteAdapter(':memory:');
+  let clock = Date.UTC(2026, 11, 2, 10, 0, 0);
+  const weeklyResetAt = clock + 5 * 24 * 3_600_000;
+  const app = createApp({
+    db,
+    adminKey: 'sub-admin-key',
+    publicBaseUrl: 'https://sub.example.com',
+    nowFn: () => clock,
+  });
+  const adminHeaders = { 'X-Admin-Key': 'sub-admin-key' };
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://sub.example.com${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+
+  // 1. Alice pinned 40%; Bob & Carol unset -> auto-inherit remaining 60% as 30% each (total 100%)
+  const alice = await (
+    await req('/api/admin/members', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: { name: 'Alice', role: 'manager', quotaPct: 40 },
+    })
+  ).json();
+  const bob = await (
+    await req('/api/admin/members', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: { name: 'Bob', role: 'member' },
+    })
+  ).json();
+  const carol = await (
+    await req('/api/admin/members', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: { name: 'Carol', role: 'member' },
+    })
+  ).json();
+
+  const curHour = Math.floor(clock / 3_600_000) * 3_600_000;
+  // Alice: $40 Gemini + master quota report (Gemini weekly 52.5% remaining -> 47.5% consumed; 3P weekly 60% -> 40% consumed)
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${alice.token}` },
+    body: {
+      deviceId: 'dev_alice',
+      buckets: [
+        {
+          hourMs: curHour,
+          source: 'desktop',
+          model: 'Gemini 4 Neon', // $3 / 1M input
+          inputTokens: 13_333_333, // ~$40
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          steps: 20,
+        },
+      ],
+      subscriptionQuota: {
+        planTier: 'Google AI Pro',
+        observedAt: clock,
+        buckets: {
+          'gemini-5h': { remainingFraction: 0.9, resetTime: new Date(clock + 3 * 3_600_000).toISOString() },
+          'gemini-weekly': { remainingFraction: 0.525, resetTime: new Date(weeklyResetAt).toISOString() },
+          '3p-5h': { remainingFraction: 0.8, resetTime: new Date(clock + 3 * 3_600_000).toISOString() },
+          '3p-weekly': { remainingFraction: 0.6, resetTime: new Date(weeklyResetAt).toISOString() },
+        },
+      },
+    },
+  });
+  // Bob: $10 Gemini (20% of Gemini group usage -> 9.5% of total pool vs 30% limit -> 31.7% ok)
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob.token}` },
+    body: {
+      deviceId: 'dev_bob',
+      buckets: [
+        {
+          hourMs: curHour,
+          source: 'cli',
+          model: 'Gemini 4 Neon',
+          inputTokens: 3_333_333, // ~$10
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          steps: 5,
+        },
+      ],
+    },
+  });
+  // Carol: $20 Claude Opus 5.5 (100% of 3P pool -> 40% of 3P weekly pool vs 30% limit -> 133.3% over!)
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${carol.token}` },
+    body: {
+      deviceId: 'dev_carol',
+      buckets: [
+        {
+          hourMs: curHour,
+          source: 'desktop',
+          model: 'Claude Opus 5.5', // $4 / 1M input
+          inputTokens: 5_000_000, // $20
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          steps: 10,
+        },
+      ],
+    },
+  });
+
+  const board = await (await req('/api/board?period=today')).json();
+  assert.equal(board.summary.quotaMode, 'subscription');
+  assert.equal(board.summary.poolUsedPct, 47.5);
+  assert.equal(board.summary.quotaResetAt, weeklyResetAt);
+
+  const aRow = board.members.find((m) => m.name === 'Alice');
+  const bRow = board.members.find((m) => m.name === 'Bob');
+  const cRow = board.members.find((m) => m.name === 'Carol');
+  assert.equal(aRow.quotaPct, 40);
+  assert.equal(aRow.isAutoQuota, false);
+  assert.equal(bRow.quotaPct, 30);
+  assert.equal(bRow.isAutoQuota, true);
+  assert.equal(cRow.quotaPct, 30);
+  assert.equal(cRow.isAutoQuota, true);
+
+  // Alice burned 80% of 47.5% = 38.0% of Gemini weekly pool -> 38/40 = 95% of her limit -> warn
+  assert.equal(aRow.limitingQuotaPool, 'gemini');
+  assert.equal(aRow.poolUsedPct, 38);
+  assert.equal(aRow.quotaUsedPct, 95);
+  assert.equal(aRow.quotaStatus, 'warn');
+
+  // Bob burned 20% of 47.5% = 9.5% of Gemini weekly pool -> 9.5/30 = 31.7% -> ok
+  assert.equal(bRow.poolUsedPct, 9.5);
+  assert.equal(bRow.quotaUsedPct, 31.7);
+  assert.equal(bRow.quotaStatus, 'ok');
+
+  // Carol burned 100% of 40% = 40% of 3P weekly pool -> 40/30 = 133.3% -> over
+  assert.equal(cRow.limitingQuotaPool, 'thirdParty');
+  assert.equal(cRow.poolUsedPct, 40);
+  assert.equal(cRow.quotaUsedPct, 133.3);
+  assert.equal(cRow.quotaStatus, 'over');
+
+  // Detail endpoint exposes per-pool breakdown
+  const detail = await (await req(`/api/board/member/${carol.member.id}?period=today`)).json();
+  assert.equal(detail.quota.quotaMode, 'subscription');
+  assert.equal(detail.quota.subscription.thirdParty.quotaUsedPct, 133.3);
+  assert.equal(detail.quota.subscription.gemini.quotaUsedPct, 0);
+
+  // 2. Advance clock past weeklyResetAt -> quota auto-resets to 100% -> all member limits reset to 0% ('ok'),
+  //    while historical 7d usage records remain completely intact!
+  clock = weeklyResetAt + 60_000;
+  const boardAfterReset = await (await req('/api/board?period=7d')).json();
+  assert.equal(boardAfterReset.summary.quotaMode, 'subscription');
+  assert.equal(boardAfterReset.summary.poolUsedPct, 0);
+  assert.equal(boardAfterReset.summary.overQuotaCount, 0);
+  assert.equal(boardAfterReset.summary.warnQuotaCount, 0);
+  assert.ok(boardAfterReset.summary.totalUsd >= 69, 'historical 7d usage must stay recorded after quota reset');
+  for (const m of boardAfterReset.members) {
+    assert.equal(m.quotaUsedPct, 0);
+    assert.equal(m.poolUsedPct, 0);
+    assert.equal(m.quotaStatus, 'ok');
+    assert.ok(m.usedUsd > 0 && m.steps > 0, `member ${m.name} historical usage must be preserved`);
+  }
+
   db.close();
 });
 

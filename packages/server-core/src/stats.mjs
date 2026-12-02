@@ -718,6 +718,231 @@ export function resolveFamilyQuotas(membersRaw = []) {
   return result;
 }
 
+export function classifyQuotaPoolForModel(rawModel) {
+  const s = String(rawModel || '').toLowerCase();
+  if (
+    s.includes('claude') ||
+    s.includes('opus') ||
+    s.includes('sonnet') ||
+    s.includes('haiku') ||
+    s.includes('fable') ||
+    s.includes('gpt')
+  ) {
+    return 'thirdParty';
+  }
+  return 'gemini';
+}
+
+/**
+ * Derive per-member real weekly subscription quota usage directly from the master / reconciled
+ * subscription quota remaining % and each pool's automatic reset window (`weeklyResetAt - 7d`..`now`).
+ * - Total allocated share across active members is 100% (manual pins + auto-inherited remainder via `quotasMap`).
+ * - When a weekly pool resets back to 100% (or passes `weeklyResetAt`), every member's current-cycle quota
+ *   consumption resets automatically to 0% while all historical `usage_buckets` stay intact in the DB.
+ */
+export function computeSubscriptionQuotaAllocation({
+  masterSubscriptionQuota,
+  buckets = [],
+  membersRaw = [],
+  quotasMap = new Map(),
+  settings = {},
+  now = Date.now(),
+} = {}) {
+  const activeMembers = (membersRaw || []).filter((m) => m && (m.active === undefined || Boolean(m.active)));
+  if (!masterSubscriptionQuota?.configured || activeMembers.length === 0) {
+    return {
+      active: false,
+      pools: null,
+      primaryResetAt: null,
+      primaryResetInMs: null,
+      maxPoolConsumedPct: null,
+      byMemberId: new Map(),
+    };
+  }
+
+  const gFam = masterSubscriptionQuota.gemini || {};
+  const tpFam = masterSubscriptionQuota.thirdParty || {};
+  const hasG = gFam.weeklyPct !== null && gFam.weeklyPct !== undefined && Number.isFinite(Number(gFam.weeklyPct));
+  const hasTp = tpFam.weeklyPct !== null && tpFam.weeklyPct !== undefined && Number.isFinite(Number(tpFam.weeklyPct));
+  if (!hasG && !hasTp) {
+    return {
+      active: false,
+      pools: null,
+      primaryResetAt: null,
+      primaryResetInMs: null,
+      maxPoolConsumedPct: null,
+      byMemberId: new Map(),
+    };
+  }
+
+  const warnPct = Number(settings.warnPct) || 80;
+  const activeIdSet = new Set(activeMembers.map((m) => m.id));
+  const fallbackEq = roundPct(100 / Math.max(1, activeMembers.length));
+
+  const buildPoolSpec = (poolKey, fam, available) => {
+    if (!available) {
+      return {
+        poolKey,
+        available: false,
+        remainingPct: null,
+        consumedPct: 0,
+        resetAt: null,
+        resetInMs: null,
+        cycleStartMs: null,
+        totalPoolUsd: 0,
+        memberUsd: new Map(),
+        allModelsUsd: new Map(),
+        totalAllModelsUsd: 0,
+      };
+    }
+    const remainingPct = roundPct(Math.max(0, Math.min(100, Number(fam.weeklyPct))));
+    const consumedPct = roundPct(Math.max(0, 100 - remainingPct));
+    const resetAt = fam.weeklyResetAt && Number(fam.weeklyResetAt) > now ? Number(fam.weeklyResetAt) : null;
+    const resetInMs = resetAt ? resetAt - now : null;
+    let cycleStartMs = now;
+    if (resetAt) {
+      cycleStartMs = Math.floor((resetAt - 7 * DAY_MS) / HOUR_MS) * HOUR_MS;
+    } else if (consumedPct > 0) {
+      cycleStartMs = now - 7 * DAY_MS;
+    }
+    return {
+      poolKey,
+      available: true,
+      remainingPct,
+      consumedPct,
+      resetAt,
+      resetInMs,
+      cycleStartMs,
+      totalPoolUsd: 0,
+      memberUsd: new Map(),
+      allModelsUsd: new Map(),
+      totalAllModelsUsd: 0,
+    };
+  };
+
+  const specs = {
+    gemini: buildPoolSpec('gemini', gFam, hasG),
+    thirdParty: buildPoolSpec('thirdParty', tpFam, hasTp),
+  };
+
+  for (const b of buckets || []) {
+    if (!b || !activeIdSet.has(b.member_id)) continue;
+    const h = Number(b.bucket_hour_ms);
+    if (!Number.isFinite(h) || h > now + HOUR_MS) continue;
+    const usd = computeBucketUsdServer(b, settings);
+    if (usd <= 0) continue;
+    const modelPool = classifyQuotaPoolForModel(normalizeModelName(b.model));
+
+    for (const key of ['gemini', 'thirdParty']) {
+      const sp = specs[key];
+      if (!sp.available || sp.cycleStartMs === null || h < sp.cycleStartMs) continue;
+      sp.allModelsUsd.set(b.member_id, (sp.allModelsUsd.get(b.member_id) || 0) + usd);
+      sp.totalAllModelsUsd += usd;
+      if (modelPool === key) {
+        sp.memberUsd.set(b.member_id, (sp.memberUsd.get(b.member_id) || 0) + usd);
+        sp.totalPoolUsd += usd;
+      }
+    }
+  }
+
+  const byMemberId = new Map();
+  for (const m of activeMembers) {
+    const qAlloc = quotasMap.get(m.id) || { quotaPct: fallbackEq, isAutoQuota: true };
+    const safeQuota = Math.max(0.1, Number(qAlloc.quotaPct) || 100);
+
+    const evalForPool = (sp) => {
+      if (!sp.available) {
+        return {
+          poolKey: sp.poolKey,
+          available: false,
+          poolRemainingPct: null,
+          poolConsumedPct: 0,
+          resetAt: null,
+          resetInMs: null,
+          cycleStartMs: null,
+          memberPoolPct: 0,
+          quotaUsedPct: 0,
+          status: 'ok',
+          usedUsd: 0,
+        };
+      }
+      const poolOwnUsd = sp.memberUsd.get(m.id) || 0;
+      const useFallbackAll = sp.totalPoolUsd <= 0 && sp.totalAllModelsUsd > 0;
+      const memberBasisUsd = useFallbackAll ? (sp.allModelsUsd.get(m.id) || 0) : poolOwnUsd;
+      const denomUsd = useFallbackAll ? sp.totalAllModelsUsd : sp.totalPoolUsd;
+
+      let memberPoolPct = 0;
+      let quotaUsedPct = 0;
+      if (sp.consumedPct > 0 && denomUsd > 0 && memberBasisUsd > 0) {
+        memberPoolPct = roundPct(sp.consumedPct * (memberBasisUsd / denomUsd));
+        quotaUsedPct = roundPct((memberPoolPct / safeQuota) * 100);
+      }
+      const status = quotaUsedPct >= 100 ? 'over' : quotaUsedPct >= warnPct ? 'warn' : 'ok';
+      return {
+        poolKey: sp.poolKey,
+        available: true,
+        poolRemainingPct: sp.remainingPct,
+        poolConsumedPct: sp.consumedPct,
+        resetAt: sp.resetAt,
+        resetInMs: sp.resetInMs,
+        cycleStartMs: sp.cycleStartMs,
+        memberPoolPct,
+        quotaUsedPct,
+        status,
+        usedUsd: roundUsd(poolOwnUsd),
+      };
+    };
+
+    const gRes = evalForPool(specs.gemini);
+    const tpRes = evalForPool(specs.thirdParty);
+    const availList = [gRes, tpRes].filter((x) => x.available);
+    availList.sort(
+      (a, b) =>
+        b.quotaUsedPct - a.quotaUsedPct ||
+        b.memberPoolPct - a.memberPoolPct ||
+        b.poolConsumedPct - a.poolConsumedPct,
+    );
+    const limiting = availList[0] || gRes;
+
+    byMemberId.set(m.id, {
+      gemini: gRes,
+      thirdParty: tpRes,
+      limitingPool: limiting.poolKey,
+      poolUsedPct: limiting.memberPoolPct,
+      quotaUsedPct: limiting.quotaUsedPct,
+      quotaStatus: limiting.status,
+      resetAt: limiting.resetAt,
+      resetInMs: limiting.resetInMs,
+    });
+  }
+
+  const poolSummary = (sp) => ({
+    available: sp.available,
+    remainingPct: sp.remainingPct,
+    consumedPct: sp.consumedPct,
+    resetAt: sp.resetAt,
+    resetInMs: sp.resetInMs,
+    cycleStartMs: sp.cycleStartMs,
+  });
+
+  const availSpecs = [specs.gemini, specs.thirdParty].filter((sp) => sp.available);
+  availSpecs.sort((a, b) => b.consumedPct - a.consumedPct || (a.resetAt || Infinity) - (b.resetAt || Infinity));
+  const primarySpec = availSpecs[0] || null;
+  const maxPoolConsumedPct = availSpecs.length > 0 ? Math.max(...availSpecs.map((sp) => sp.consumedPct)) : 0;
+
+  return {
+    active: true,
+    pools: {
+      gemini: poolSummary(specs.gemini),
+      thirdParty: poolSummary(specs.thirdParty),
+    },
+    primaryResetAt: primarySpec?.resetAt || null,
+    primaryResetInMs: primarySpec?.resetInMs || null,
+    maxPoolConsumedPct: roundPct(maxPoolConsumedPct),
+    byMemberId,
+  };
+}
+
 /**
  * Evaluate percentage-first quota status in either:
  * - `'pool'` mode (`poolTotalCredits > 0`): member owns `poolTotalCredits * (quotaPct / 100)` Credits;
@@ -1299,7 +1524,7 @@ export async function buildBoardPayload(
   );
   const quotasMap = resolveFamilyQuotas(membersRaw);
 
-  const queryStart = Math.min(win.startMs, trendStartMs, cycleInfo.cycleStartMs, prevStartMs, now - 24 * HOUR_MS);
+  const queryStart = Math.min(win.startMs, trendStartMs, cycleInfo.cycleStartMs, prevStartMs, now - 8 * DAY_MS);
   const buckets = await db.all(
     'SELECT member_id, device_id, bucket_hour_ms, source, model, input_tokens, output_tokens, cache_read_tokens, thinking_tokens, steps, est_usd FROM usage_buckets WHERE bucket_hour_ms >= ?',
     [queryStart],
@@ -1551,11 +1776,22 @@ export async function buildBoardPayload(
     : 'USD';
   const poolTotalCredits = Math.max(0, Number(settings.poolTotalCredits) || 0);
   const creditsPerUsd = Math.max(1, Number(settings.creditsPerUsd) || 100);
-  const quotaMode = poolTotalCredits > 0 ? 'pool' : 'relative';
   const activeMemberCount = (membersRaw || []).length;
   const maskPublicEmail = Boolean(settings.maskPublicEmail);
   const maskPublicIp = Boolean(settings.maskPublicIp);
   const { masterSubscriptionQuota, memberQuotasById } = await loadAllSubscriptionQuotas(db, now, membersRaw);
+  const subAlloc =
+    poolTotalCredits === 0
+      ? computeSubscriptionQuotaAllocation({
+          masterSubscriptionQuota,
+          buckets,
+          membersRaw,
+          quotasMap,
+          settings,
+          now,
+        })
+      : { active: false, pools: null, primaryResetAt: null, primaryResetInMs: null, maxPoolConsumedPct: null, byMemberId: new Map() };
+  const quotaMode = poolTotalCredits > 0 ? 'pool' : subAlloc.active ? 'subscription' : 'relative';
 
   const members = (membersRaw || []).map((raw) => {
     const agg = byMember.get(raw.id);
@@ -1572,6 +1808,10 @@ export async function buildBoardPayload(
       creditsPerUsd,
       warnPct: settings.warnPct,
     });
+    const subMember = quotaMode === 'subscription' ? subAlloc.byMemberId.get(raw.id) || null : null;
+    const effectivePoolUsedPct = subMember ? subMember.poolUsedPct : qEval.poolUsedPct;
+    const effectiveQuotaUsedPct = subMember ? subMember.quotaUsedPct : qEval.quotaUsedPct;
+    const effectiveQuotaStatus = subMember ? subMember.quotaStatus : qEval.quotaStatus;
     const sharePct = qEval.sharePct;
     const isOffline = !agg.lastSeenAt || now - agg.lastSeenAt > offlineThresholdMs;
     const cacheDenom = agg.inputTokens + agg.cacheReadTokens;
@@ -1618,9 +1858,11 @@ export async function buildBoardPayload(
       steps: agg.steps,
       quotaPct: qAlloc.quotaPct,
       isAutoQuota: qAlloc.isAutoQuota,
-      poolUsedPct: qEval.poolUsedPct,
-      quotaUsedPct: qEval.quotaUsedPct,
-      quotaStatus: qEval.quotaStatus,
+      poolUsedPct: effectivePoolUsedPct,
+      quotaUsedPct: effectiveQuotaUsedPct,
+      quotaStatus: effectiveQuotaStatus,
+      limitingQuotaPool: subMember ? subMember.limitingPool : null,
+      subscriptionUsage: subMember ? { gemini: subMember.gemini, thirdParty: subMember.thirdParty, limitingPool: subMember.limitingPool } : null,
       usedCreditsEst: qEval.usedCreditsEst,
       quotaCredits: qEval.quotaCredits,
       capUsd,
@@ -1702,7 +1944,12 @@ export async function buildBoardPayload(
   const creditsReconciliation = await computeCreditsReconciliation(db, membersRaw, settings, cycleInfo);
 
   const estUsedCredits = Math.round(totalUsd * creditsPerUsd);
-  const poolUsedPct = poolTotalCredits > 0 ? roundPct((estUsedCredits / poolTotalCredits) * 100) : null;
+  const poolUsedPct =
+    poolTotalCredits > 0
+      ? roundPct((estUsedCredits / poolTotalCredits) * 100)
+      : subAlloc.active
+        ? subAlloc.maxPoolConsumedPct
+        : null;
   const measuredPoolUsedPct =
     poolTotalCredits > 0 &&
     creditsReconciliation?.latest &&
@@ -1793,6 +2040,9 @@ export async function buildBoardPayload(
       estUsedCredits,
       poolUsedPct,
       measuredPoolUsedPct,
+      subscriptionPools: subAlloc.active ? subAlloc.pools : null,
+      quotaResetAt: subAlloc.active ? subAlloc.primaryResetAt : null,
+      quotaResetInMs: subAlloc.active ? subAlloc.primaryResetInMs : null,
       totalUsd,
       totalCapUsd,
       totalTokens,
@@ -1916,12 +2166,13 @@ export async function buildMemberDetailPayload(
   const maskPublicEmail = Boolean(settings.maskPublicEmail);
   const maskPublicIp = Boolean(settings.maskPublicIp);
   const activeMembers = await db.all(
-    'SELECT id, name, role, quota_pct, active FROM members WHERE active = 1 ORDER BY created_at ASC',
+    'SELECT id, name, role, quota_pct, expected_email_hash, email_address, email_hint, last_account_status, active FROM members WHERE active = 1 ORDER BY created_at ASC',
   );
   const quotasMap = resolveFamilyQuotas(activeMembers);
   const qAlloc = quotasMap.get(member.id) || { quotaPct: roundPct(100 / Math.max(1, activeMembers.length)), isAutoQuota: true };
   const poolTotalCredits = Math.max(0, Number(settings.poolTotalCredits) || 0);
   const creditsPerUsd = Math.max(1, Number(settings.creditsPerUsd) || 100);
+  const { masterSubscriptionQuota } = await loadAllSubscriptionQuotas(db, now, activeMembers);
 
   const win = getPeriodWindow(period, {
     now,
@@ -1949,7 +2200,7 @@ export async function buildMemberDetailPayload(
 
   // Compute group totals across today / 7d / cycle + selected window for percentage share comparison
   const activeIdSet = new Set((activeMembers || []).map((m) => m.id));
-  const earliestGroupWin = Math.min(todayWin.startMs, weeklyWin.startMs, cycleWin.startMs, win.startMs);
+  const earliestGroupWin = Math.min(todayWin.startMs, weeklyWin.startMs, cycleWin.startMs, win.startMs, now - 8 * DAY_MS);
   const groupRows = await db.all(
     'SELECT member_id, bucket_hour_ms, model, input_tokens, output_tokens, cache_read_tokens, est_usd FROM usage_buckets WHERE bucket_hour_ms >= ?',
     [earliestGroupWin],
@@ -2164,6 +2415,19 @@ export async function buildMemberDetailPayload(
     d.sharePct = daily7dTotalUsd > 0 ? roundPct(((Number(d.usd) || 0) / daily7dTotalUsd) * 100) : 0;
   }
 
+  const subAllocDetail =
+    poolTotalCredits === 0
+      ? computeSubscriptionQuotaAllocation({
+          masterSubscriptionQuota,
+          buckets: groupRows,
+          membersRaw: activeMembers,
+          quotasMap,
+          settings,
+          now,
+        })
+      : { active: false, byMemberId: new Map() };
+  const subDetailMember = subAllocDetail.active ? subAllocDetail.byMemberId.get(member.id) || null : null;
+
   const evalCommon = {
     quotaPct: qAlloc.quotaPct,
     memberCount: activeMembers.length,
@@ -2172,10 +2436,11 @@ export async function buildMemberDetailPayload(
     warnPct: settings.warnPct,
   };
   const quota = {
-    quotaMode: poolTotalCredits > 0 ? 'pool' : 'relative',
+    quotaMode: poolTotalCredits > 0 ? 'pool' : subAllocDetail.active ? 'subscription' : 'relative',
     quotaPct: qAlloc.quotaPct,
     isAutoQuota: qAlloc.isAutoQuota,
     poolTotalCredits,
+    ...(subDetailMember ? { subscription: subDetailMember } : {}),
     period: evaluateQuotaProgress({ usedUsd: periodUsd, totalUsd: groupPeriodUsd, ...evalCommon }),
     today: evaluateQuotaProgress({ usedUsd: caps.dailyUsedUsd, totalUsd: groupTodayUsd, ...evalCommon }),
     weekly: evaluateQuotaProgress({ usedUsd: caps.weeklyUsedUsd, totalUsd: groupWeeklyUsd, ...evalCommon }),

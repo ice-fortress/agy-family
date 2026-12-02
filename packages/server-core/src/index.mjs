@@ -27,7 +27,7 @@ import {
 import { FAVICON_SVG, renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.6.17';
+export const SERVER_VERSION = '0.6.18';
 const MAX_BUCKETS_PER_SYNC = 1000;
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
@@ -1317,23 +1317,33 @@ export function createApp({
         const todayBoard = await buildBoardPayload(db, { period: 'today', envDefaults, now });
         const todayMember = (todayBoard.members || []).find((m) => m.id === member.id) || null;
 
-        // Fire deduped percentage-quota alert when percentage pool / custom quota is configured
+        // Fire deduped percentage-quota alert when subscription / pool / custom quota triggers warn or over
+        const isSubQuotaMode = todayBoard.summary.quotaMode === 'subscription';
         if (
           todayMember &&
           (todayMember.quotaStatus === 'over' || todayMember.quotaStatus === 'warn') &&
-          (Number(settings.poolTotalCredits) > 0 || (member.quota_pct !== null && member.quota_pct !== undefined))
+          (isSubQuotaMode || Number(settings.poolTotalCredits) > 0 || (member.quota_pct !== null && member.quota_pct !== undefined))
         ) {
           const isOver = todayMember.quotaStatus === 'over';
-          const modeLabel =
-            todayBoard.summary.quotaMode === 'pool'
-              ? `已用个人池份额 ${todayMember.quotaUsedPct}%（占总池 ${todayMember.poolUsedPct}% / 分配份额 ${todayMember.quotaPct}%）`
-              : `组内实际占比 ${todayMember.sharePct}%（分配份额 ${todayMember.quotaPct}%，相对进度 ${todayMember.quotaUsedPct}%）`;
+          let modeLabel = `组内实际占比 ${todayMember.sharePct}%（分配份额 ${todayMember.quotaPct}%，相对进度 ${todayMember.quotaUsedPct}%）`;
+          let alertKey = `quota:today:${member.id}:${capSnap.dateKey}:${todayMember.quotaStatus}`;
+          let alertPrefix = '今日';
+          if (todayBoard.summary.quotaMode === 'pool') {
+            modeLabel = `已用个人池份额 ${todayMember.quotaUsedPct}%（占总池 ${todayMember.poolUsedPct}% / 分配份额 ${todayMember.quotaPct}%）`;
+          } else if (isSubQuotaMode) {
+            const limPool = todayMember.limitingQuotaPool || 'gemini';
+            const poolLabel = limPool === 'thirdParty' ? 'Claude/3P 周额度' : 'Gemini 周额度';
+            const poolResetAt = todayBoard.summary.subscriptionPools?.[limPool]?.resetAt || capSnap.weekKey;
+            alertKey = `quota:sub:${limPool}:${member.id}:${poolResetAt}:${todayMember.quotaStatus}`;
+            alertPrefix = `本轮${poolLabel}`;
+            modeLabel = `已用个人限额 ${todayMember.quotaUsedPct}%（占总池 ${todayMember.poolUsedPct}% / 分配份额 ${todayMember.quotaPct}%）`;
+          }
           await sendDedupedAlert({
             db,
-            alertKey: `quota:today:${member.id}:${capSnap.dateKey}:${todayMember.quotaStatus}`,
-            kind: `quota.today.${todayMember.quotaStatus}`,
+            alertKey,
+            kind: isSubQuotaMode ? `quota.subscription.${todayMember.quotaStatus}` : `quota.today.${todayMember.quotaStatus}`,
             title: `[${settings.boardTitle}] 家庭成员配额比例${isOver ? '超出' : '预警'}`,
-            message: `${member.name} 今日${modeLabel}`,
+            message: `${member.name} ${alertPrefix}${modeLabel}`,
             settings,
             payload: { memberName: member.name, quotaMode: todayBoard.summary.quotaMode, ...todayMember },
             now,
@@ -1364,6 +1374,7 @@ export function createApp({
             poolUsedPct: todayMember ? todayMember.poolUsedPct : 0,
             quotaUsedPct: todayMember ? todayMember.quotaUsedPct : 0,
             quotaStatus: todayMember ? todayMember.quotaStatus : 'ok',
+            limitingQuotaPool: todayMember ? todayMember.limitingQuotaPool : null,
             ...capSnap,
           },
           syncIntervalSeconds: clampSyncIntervalSeconds(settings.syncIntervalSeconds),

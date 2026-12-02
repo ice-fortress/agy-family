@@ -2,6 +2,15 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.18] - 2026-12-02
+
+### Added
+- **Master subscription quota-driven member limits (`quotaMode: 'subscription'`)**: When live master/reconciled weekly subscription quota is available (and no manual Credits pool is set), per-member quota progress is computed directly from real Gemini & Claude/3P weekly pool consumption within each pool's automatic reset window (`weeklyResetAt - 7d`..`now`). Total allocation stays 100% (manual per-member pins + unassigned members auto-inheriting the remainder).
+- **Automatic quota reset with full history preservation**: Once Google resets a weekly pool back to 100%, every member's current-cycle limit progress automatically resets to 0% without manual reset-day configuration, while all historical `usage_buckets` remain preserved for Today / 7d / 30d / custom analytics.
+
+### Changed
+- **Simplified Quotas & Rules tab (`packages/server-core/src/ui.mjs`)**: Removed the redundant Billing Reset Day (`setResetDay`) and Monthly Plan Cost / Currency (`setPlanCost` / `setPlanCurrency`) fields while keeping the 3-Tier Dynamic Pricing editor and live pricing sync intact. Updated dashboard cards, member rows, detail views, and `/family` alerts to show real weekly pool limits and reset countdowns.
+
 ## [0.6.17] - 2026-12-02
 
 ### Changed

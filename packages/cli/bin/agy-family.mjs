@@ -16,6 +16,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   buildSyncPayload,
+  claimAutoSyncSlot,
   decodeInviteInput,
   extractEmailFromHookPayload,
   extractLocalSubscriptionQuota,
@@ -33,8 +34,12 @@ import {
   normalizePlanTier,
   probeLiveQuotaViaAgyCli,
   pushMasterQuotaToServer,
+  syncPersonalAccountQuota,
+  noteAutoSyncCompleted,
   pushSyncPayload,
   readLocalActiveEmailHint,
+  rememberServerSyncInterval,
+  resolveSyncIntervalSeconds,
   readLocalPricingSources,
   readMasterConfig,
   removeMasterConfig,
@@ -49,6 +54,7 @@ import { startNodeServer } from '../../server-node/src/server.mjs';
 import {
   handlePreInvocation,
   handleStop,
+  alignInstalledDaemonInterval as alignDaemonToBoardInterval,
   inspectAntigravityIntegration,
   inspectBackgroundDaemon,
   installAntigravityIntegration,
@@ -159,13 +165,13 @@ Join a Family Group (Member):
   agy-family join <agyfam://join?...> [--no-hook] [--daemon]
                                                 Join a Google Family Group board & enable /family in IDE + CLI
   agy-family sync [--dry-run] [--watch] [--full] [--refresh-quota] [--no-probe] [--quiet]
-                                                Sync local Desktop IDE + CLI numeric usage & auto-refresh live quota every 15m (0 tokens)
+                                                Sync local usage and upload personal 5h/weekly quota (Cloud Code, same calls as Cockpit Tools)
   agy-family status [--period today|7d|cycle|30d] [--group <name|index>]
                                                 View your quota progress and family leaderboard
   agy-family audit                              Inspect the exact last transmitted JSON payload
   agy-family pricing [sync]                     View or sync 3-tier model pricing cache (models.dev / litellm)
   agy-family hook [on|off|status]               Manage Antigravity IDE + CLI /family command & Stop auto-sync hook
-  agy-family daemon [install|uninstall|status]  Manage background 5-minute OS heartbeat (macOS launchd / Linux cron / Windows schtasks)
+  agy-family daemon [install|uninstall|status]  Manage the OS heartbeat. Interval comes from the board (default 180s)
   agy-family leave                              Disconnect this device and delete local invite token
   agy-family uninstall                          Remove hook, /family skill, OS daemon, and local credentials
 
@@ -267,7 +273,58 @@ async function runMasterQuotaSync({
   return res;
 }
 
-async function runSyncOnce({ cfg, dryRun = false, fullSync = false, quiet = false, lookbackDays = 31, home = homedir() }) {
+async function runSyncOnce({
+  cfg,
+  dryRun = false,
+  fullSync = false,
+  quiet = false,
+  lookbackDays = 31,
+  home = homedir(),
+  noProbe = false,
+  forceQuota = false,
+} = {}) {
+  if (quiet && !dryRun) {
+    const slot = claimAutoSyncSlot({
+      home,
+      alreadyClaimed: process.env.AGY_FAMILY_SYNC_CLAIMED === '1',
+    });
+    if (!slot.claimed) return null;
+  }
+  if (!noProbe) {
+    let personal = { captured: false, reason: 'skipped' };
+    try {
+      personal = await syncPersonalAccountQuota({
+        home,
+        expectedEmailHash: cfg.expectedEmailHash || '',
+        force: forceQuota,
+      });
+    } catch {
+      personal = { captured: false, reason: 'network' };
+    }
+    if (!quiet && forceQuota) {
+      if (personal.captured) console.log('✓ Fetched personal subscription quota via Cloud Code.');
+      else if (personal.reason && personal.reason !== 'cache-fresh') {
+        console.log(`ℹ Cloud Code quota skipped (${personal.reason}).`);
+      }
+    }
+    const haveFresh = personal.captured || personal.reason === 'cache-fresh';
+    if (!dryRun && !haveFresh && cfg?.url && cfg?.token) {
+      try {
+        const pRes = await probeLiveQuotaViaAgyCli({
+          home,
+          expectedEmailHash: cfg.expectedEmailHash || '',
+          force: forceQuota,
+        });
+        if (!quiet && forceQuota) {
+          if (pRes.captured) console.log('✓ Probed live family subscription quota via agy CLI (0 tokens).');
+          else if (!pRes.probed && pRes.reason !== 'cache-fresh') console.log(`ℹ Live quota probe skipped (${pRes.reason}).`);
+        }
+      } catch {
+        // Usage sync still runs from the local cache.
+      }
+    }
+  }
+
   const cache = fullSync ? null : readJsonSafe(scanCachePath(home));
   const prevHashes = dryRun || fullSync ? null : readJsonSafe(syncedHashesPath(home));
   const prevLedger = readJsonSafe(accountLedgerPath(home));
@@ -284,6 +341,7 @@ async function runSyncOnce({ cfg, dryRun = false, fullSync = false, quiet = fals
     accountLedger: prevLedger,
     fullSync: dryRun || fullSync,
     lookbackDays,
+    refreshPersonalQuota: false,
   });
 
   if (!scan.supported) {
@@ -311,6 +369,18 @@ async function runSyncOnce({ cfg, dryRun = false, fullSync = false, quiet = fals
   const res = await pushSyncPayload({ url: cfg.url, token: cfg.token, payload });
   writePrivateJson(syncedHashesPath(home), nextSyncedHashes);
   writePrivateJson(lastResultPath(home), res);
+  const learned = rememberServerSyncInterval({ home, intervalSeconds: res?.syncIntervalSeconds });
+  noteAutoSyncCompleted({ home });
+  try {
+    alignDaemonToBoardInterval({
+      home,
+      executable: process.execPath,
+      cliPath: THIS_CLI_PATH,
+      intervalSeconds: learned || resolveSyncIntervalSeconds({ home }),
+    });
+  } catch {
+    // A missing OS scheduler must not fail the sync that just uploaded.
+  }
   syncLocalPricingCache({ home, force: false }).catch(() => {});
 
   if (res?.member) {
@@ -509,6 +579,7 @@ async function performJoin({ rawInvite, noHook = false, withDaemon = false }) {
     const d = installBackgroundDaemon({
       executable: process.execPath,
       cliPath: THIS_CLI_PATH,
+      intervalSeconds: resolveSyncIntervalSeconds(),
     });
     if (d.kind === 'launchd' || d.kind === 'cron' || d.kind === 'schtasks') {
       console.log(`✓ Installed background heartbeat (${d.kind}, every ${d.intervalSeconds}s)`);
@@ -563,8 +634,9 @@ async function main() {
     const noProbe = args.includes('--no-probe');
     const daysIdx = args.indexOf('--days');
     const lookbackDays = daysIdx >= 0 ? Number(args[daysIdx + 1]) || 31 : 31;
-    const intervalIdx = args.indexOf('--interval');
-    const intervalSec = Math.max(30, intervalIdx >= 0 ? Number(args[intervalIdx + 1]) || 180 : 180);
+    if (args.includes('--interval') && !quiet) {
+      console.log('Sync interval is set on the family board. Local --interval is ignored.');
+    }
 
     const cfg = getOrCreateClientConfig();
     const hasMasterHost = Boolean(readMasterConfig() && readHostConfig()?.url && readHostConfig()?.adminKey);
@@ -580,23 +652,16 @@ async function main() {
         }
       }
       if (dryRun || hasMemberClient || !hasMasterHost) {
-        if (!dryRun && !noProbe && hasMemberClient) {
-          try {
-            const pRes = await probeLiveQuotaViaAgyCli({
-              expectedEmailHash: cfg.expectedEmailHash || '',
-              force: forceProbeNow,
-            });
-            if (!quiet && forceProbeNow) {
-              if (pRes.captured) {
-                console.log('✓ Probed live family subscription quota via agy CLI (0 tokens).');
-              } else if (!pRes.probed && pRes.reason !== 'cache-fresh') {
-                console.log(`ℹ Live quota probe skipped (${pRes.reason}).`);
-              }
-            }
-          } catch {}
-        }
         try {
-          await runSyncOnce({ cfg, dryRun, fullSync: isFirst && fullSync, quiet, lookbackDays });
+          await runSyncOnce({
+            cfg,
+            dryRun,
+            fullSync: isFirst && fullSync,
+            quiet,
+            lookbackDays,
+            noProbe,
+            forceQuota: forceProbeNow,
+          });
         } catch (err) {
           // If this machine is also syncing master quota via daemon, don't fail the whole tick on a revoked member token.
           if (hasMasterHost && quiet) return;
@@ -607,12 +672,22 @@ async function main() {
 
     await runTick(true);
     if (watch && !dryRun) {
-      if (!quiet) console.log(`Watching local usage every ${intervalSec}s with delta sync (Ctrl+C to stop)...`);
-      setInterval(() => {
-        runTick(false).catch((err) => {
-          if (!quiet) console.error(`Sync error: ${err.message}`);
-        });
-      }, intervalSec * 1000);
+      let announced = 0;
+      const armWatch = () => {
+        const sec = resolveSyncIntervalSeconds();
+        if (!quiet && sec !== announced) {
+          announced = sec;
+          console.log(`Watching local usage every ${sec}s with delta sync (Ctrl+C to stop)...`);
+        }
+        setTimeout(() => {
+          runTick(false)
+            .catch((err) => {
+              if (!quiet) console.error(`Sync error: ${err.message}`);
+            })
+            .finally(armWatch);
+        }, sec * 1000);
+      };
+      armWatch();
     }
     return;
   }
@@ -655,8 +730,10 @@ async function main() {
   if (cmd === 'daemon') {
     const action = (args[1] || 'status').toLowerCase();
     if (action === 'install' || action === 'on') {
-      const intervalIdx = args.indexOf('--interval');
-      const intervalSeconds = intervalIdx >= 0 ? Number(args[intervalIdx + 1]) || 300 : 300;
+      if (args.includes('--interval')) {
+        console.log('Sync interval is set on the family board. Local --interval is ignored.');
+      }
+      const intervalSeconds = resolveSyncIntervalSeconds();
       const res = installBackgroundDaemon({
         executable: process.execPath,
         cliPath: THIS_CLI_PATH,
@@ -665,7 +742,7 @@ async function main() {
       if (res.kind === 'unsupported') {
         console.log(`Background daemon auto-install is not supported on ${res.platform}; use "agy-family sync --watch" instead.`);
       } else {
-        console.log(`✓ Installed background sync daemon (${res.kind}, every ${res.intervalSeconds}s).`);
+        console.log(`✓ Installed background sync daemon (${res.kind}, every ${res.intervalSeconds}s, from the family board).`);
       }
       return;
     }
@@ -675,7 +752,8 @@ async function main() {
       return;
     }
     const status = inspectBackgroundDaemon();
-    console.log(`Background heartbeat daemon (${status.kind}): ${status.installed ? 'installed' : 'not installed'}`);
+    const every = status.installed && status.intervalSeconds ? `, every ${status.intervalSeconds}s` : '';
+    console.log(`Background heartbeat daemon (${status.kind}): ${status.installed ? 'installed' : 'not installed'}${every}`);
     return;
   }
 
@@ -1423,7 +1501,11 @@ async function main() {
       }
 
       if (args.includes('--daemon')) {
-        const d = installBackgroundDaemon({ executable: process.execPath, cliPath: THIS_CLI_PATH });
+        const d = installBackgroundDaemon({
+          executable: process.execPath,
+          cliPath: THIS_CLI_PATH,
+          intervalSeconds: resolveSyncIntervalSeconds(),
+        });
         if (d.kind === 'launchd' || d.kind === 'cron' || d.kind === 'schtasks') {
           console.log(`✓ Background sync daemon active (${d.kind}, every ${d.intervalSeconds}s)`);
         }

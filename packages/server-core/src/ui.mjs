@@ -2545,6 +2545,16 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
             <div class="field"><label data-i18n="boardNameLbl">家庭组看板名称</label><input id="setBoardTitle" /></div>
             <div class="field"><label data-i18n="resetDay">月度重置日</label><input id="setResetDay" class="mono" type="number" min="1" max="28" /></div>
           </div>
+          <div class="row-2">
+            <div class="field">
+              <label data-i18n="syncIntervalLbl">组员同步间隔（秒）</label>
+              <input id="setSyncInterval" class="mono" type="number" min="5" max="3600" step="1" />
+            </div>
+            <div class="field">
+              <label data-i18n="syncIntervalHintLbl">同步说明</label>
+              <div id="syncIntervalHint" style="font-size:12px;color:var(--body);line-height:1.5;padding-top:6px" data-i18n="syncIntervalHint">CLI 后台、IDE 扩展和 Stop hook 共用。用量和订阅额度同一次上传。还没同步到这个值时用 180 秒。</div>
+            </div>
+          </div>
           <div class="field">
             <label data-i18n="accessModeLbl">看板访问权限</label>
             <select id="setAccessMode">
@@ -2728,6 +2738,9 @@ const I18N = {
     boardNameLbl: '家庭组看板名称', accessModeLbl: '看板访问权限',
     maskEmailLbl: '页面邮箱显示', maskIpLbl: '页面 IP 显示',
     resetDay: '月度重置日', warnPct: '份额预警比例 (%)', offlineHrs: '离线判定 (h)',
+    syncIntervalLbl: '组员同步间隔（秒）',
+    syncIntervalHintLbl: '同步说明',
+    syncIntervalHint: 'CLI 后台、IDE 扩展和 Stop hook 共用。用量和订阅额度同一次上传。还没同步到这个值时用 180 秒。',
     tzLbl: '统计时区',
     viewKeyLbl: '家庭组查看密码（留空则公开，新邀请码自动携带）',
     notifySubhead: '群通知（Webhook）', webhookTypeLbl: '平台',
@@ -2769,6 +2782,9 @@ const I18N = {
     boardNameLbl: 'Board title', accessModeLbl: 'Board access mode',
     maskEmailLbl: 'Board email visibility', maskIpLbl: 'Board IP visibility',
     resetDay: 'Billing reset day', warnPct: 'Share warn %', offlineHrs: 'Offline hours',
+    syncIntervalLbl: 'Member sync interval (seconds)',
+    syncIntervalHintLbl: 'Sync interval',
+    syncIntervalHint: 'CLI daemon, IDE extension, and Stop hook share this. Usage and subscription quota upload together. 180s until a member has synced.',
     tzLbl: 'Timezone',
     viewKeyLbl: 'Family group view key (optional; auto-carried in new invites)',
     notifySubhead: 'Group notifications (Webhook)', webhookTypeLbl: 'Platform',
@@ -4293,6 +4309,8 @@ async function loadAdmin() {
   document.getElementById('setResetDay').value = data.settings.cycleResetDay ?? 1;
   document.getElementById('setWarnPct').value = data.settings.warnPct ?? 80;
   document.getElementById('setOfflineHrs').value = data.settings.offlineAlertHours ?? 48;
+  const syncIntervalInput = document.getElementById('setSyncInterval');
+  if (syncIntervalInput) syncIntervalInput.value = data.settings.syncIntervalSeconds ?? 180;
   const tzSel = document.getElementById('setTimezone');
   const tzVal = String(data.settings.timezoneOffsetMin ?? 480);
   if (!Array.from(tzSel.options).some((o) => o.value === tzVal)) {
@@ -5715,6 +5733,7 @@ document.getElementById('saveSettingsBtn').addEventListener('click', async () =>
           cycleResetDay: Number(document.getElementById('setResetDay').value),
           warnPct: Number(document.getElementById('setWarnPct').value),
           offlineAlertHours: Number(document.getElementById('setOfflineHrs').value),
+          syncIntervalSeconds: Number(document.getElementById('setSyncInterval').value),
           timezoneOffsetMin: Number(document.getElementById('setTimezone').value),
           monthlyPlanCost: Number(document.getElementById('setPlanCost').value) || 0,
           monthlyPlanCurrency: document.getElementById('setPlanCurrency').value || 'USD',

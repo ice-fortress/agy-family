@@ -147,6 +147,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   cycleResetDay: 1,
   warnPct: 80,
   offlineAlertHours: 48,
+  syncIntervalSeconds: 180,
   timezoneOffsetMin: 480,
   creditsPerUsd: 100,
   poolTotalCredits: 0,

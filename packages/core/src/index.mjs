@@ -1,4 +1,5 @@
 export * from './account.mjs';
+export * from './cloud-quota.mjs';
 export * from './buckets.mjs';
 export * from './invite.mjs';
 export * from './pricing.mjs';
@@ -7,4 +8,5 @@ export * from './protobuf.mjs';
 export * from './quota.mjs';
 export * from './scanner.mjs';
 export * from './sync.mjs';
+export * from './sync-interval.mjs';
 export * from './wal.mjs';

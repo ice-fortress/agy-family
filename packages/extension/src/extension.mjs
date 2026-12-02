@@ -6,16 +6,21 @@
 // - Live bottom-right budget status bar + accurate daily/weekly/cycle 80%/100% soft reminders + 1-click payload audit
 
 import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import initSqlJs from 'sql.js';
 import * as vscode from 'vscode';
 import {
   buildSyncPayload,
+  claimAutoSyncSlot,
   createNodeSqliteReader,
   createSqlJsReader,
   decodeInviteInput,
   getOrCreateSharedDeviceId,
+  msUntilNextAutoSync,
   pushSyncPayload,
+  rememberServerSyncInterval,
+  noteAutoSyncCompleted,
   writeActiveAccountCache,
 } from '../../core/src/index.mjs';
 
@@ -300,6 +305,10 @@ async function runSync(context, statusBarItem, { interactive = false, fullSync =
     renderStatusBar(statusBarItem, context);
     return null;
   }
+  if (!interactive) {
+    const slot = claimAutoSyncSlot({ home: homedir() });
+    if (!slot.claimed) return null;
+  }
 
   try {
     const reader = await getSqliteReader();
@@ -352,6 +361,9 @@ async function runSync(context, statusBarItem, { interactive = false, fullSync =
       await context.globalState.update(STATE_EXPECTED_EMAIL_HASH, res.member.expectedEmailHash || undefined);
     }
     renderStatusBar(statusBarItem, context);
+    rememberServerSyncInterval({ home: homedir(), intervalSeconds: res?.syncIntervalSeconds });
+    noteAutoSyncCompleted({ home: homedir() });
+    if (interactive) scheduleTimer(context, statusBarItem);
     await maybeNotifyCap(context, res);
 
     if (interactive) {
@@ -386,13 +398,21 @@ async function runSync(context, statusBarItem, { interactive = false, fullSync =
   }
 }
 
+function clearSyncTimer() {
+  if (!syncTimer) return;
+  clearTimeout(syncTimer);
+  clearInterval(syncTimer);
+  syncTimer = null;
+}
+
 function scheduleTimer(context, statusBarItem) {
-  if (syncTimer) clearInterval(syncTimer);
-  const cfg = vscode.workspace.getConfiguration('agyFamily');
-  const sec = Math.max(60, Math.min(3600, Number(cfg.get('syncIntervalSeconds', 180)) || 180));
-  syncTimer = setInterval(() => {
-    runSync(context, statusBarItem, { interactive: false, fullSync: false });
-  }, sec * 1000);
+  clearSyncTimer();
+  const waitMs = msUntilNextAutoSync({ home: homedir() });
+  syncTimer = setTimeout(() => {
+    runSync(context, statusBarItem, { interactive: false, fullSync: false }).finally(() => {
+      scheduleTimer(context, statusBarItem);
+    });
+  }, waitMs);
 }
 
 async function applyInviteAndJoin(context, statusBarItem, raw) {
@@ -561,13 +581,6 @@ export function activate(context) {
   });
 
   context.subscriptions.push(cmdJoin, cmdSync, cmdFullSync, cmdOpen, cmdInspect, cmdLeave, cmdMenu, uriHandler);
-  context.subscriptions.push(
-    vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration('agyFamily.syncIntervalSeconds')) {
-        scheduleTimer(context, statusBarItem);
-      }
-    }),
-  );
 
   renderStatusBar(statusBarItem, context);
   scheduleTimer(context, statusBarItem);
@@ -591,15 +604,8 @@ export function activate(context) {
     }, 2_500);
   }
 
-  // Kick off initial background delta sync shortly after IDE startup.
-  setTimeout(() => {
-    runSync(context, statusBarItem, { interactive: false, fullSync: false });
-  }, 4_000);
 }
 
 export function deactivate() {
-  if (syncTimer) {
-    clearInterval(syncTimer);
-    syncTimer = null;
-  }
+  clearSyncTimer();
 }

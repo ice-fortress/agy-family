@@ -11,6 +11,7 @@ import {
   normalizeSha256Hex,
 } from './account.mjs';
 import { normalizeBaseUrl } from './invite.mjs';
+import { syncPersonalAccountQuota } from './cloud-quota.mjs';
 import { extractLocalSubscriptionQuota } from './quota.mjs';
 import { scanLocalUsage } from './scanner.mjs';
 
@@ -99,7 +100,22 @@ export async function buildSyncPayload({
   fullSync = false,
   lookbackDays = DEFAULT_LOOKBACK_DAYS,
   now = Date.now(),
+  refreshPersonalQuota = true,
+  personalQuotaFetch = null,
 } = {}) {
+  if (refreshPersonalQuota !== false) {
+    try {
+      await syncPersonalAccountQuota({
+        home,
+        expectedEmailHash,
+        now,
+        fetchFn: personalQuotaFetch || undefined,
+        env: personalQuotaFetch ? {} : undefined,
+      });
+    } catch {
+      // Usage sync must still proceed when the personal quota read fails.
+    }
+  }
   const scan = await scanLocalUsage({ home, roots, sourceFilter, reader, fileCache });
   const sinceMs = now - Math.max(1, Number(lookbackDays) || DEFAULT_LOOKBACK_DAYS) * 24 * 60 * 60 * 1000;
   const allBuckets = aggregateHourlyBuckets(scan.entries, { sinceMs, now });

@@ -22,13 +22,14 @@ import {
   readLocalActiveEmailHint,
   readMasterConfig,
   requestWebLoginTicket,
+  claimAutoSyncSlot,
+  clampSyncIntervalSeconds,
   writeActiveAccountCache,
 } from '../../core/src/index.mjs';
 import { readHostsRegistry, resolveHostEntry } from './host.mjs';
 
 export const FAMILY_HOOK_NAME = 'agy-family';
 export const LAUNCHD_LABEL = 'io.agy-family.sync';
-const STOP_SYNC_THROTTLE_MS = 45_000;
 const OVER_CAP_REMINDER_COOLDOWN_MS = 30 * 60 * 1000;
 const VALID_PERIODS = new Set(['today', '7d', 'cycle', '30d']);
 
@@ -220,6 +221,33 @@ export function windowsDaemonScriptPath(home = homedir()) {
   return join(clientConfigDir(home), 'daemon-run.vbs');
 }
 
+function daemonIntervalPath(home = homedir()) {
+  return join(clientConfigDir(home), 'daemon-interval.json');
+}
+
+function readInstalledDaemonInterval(home) {
+  const saved = readJsonSafe(daemonIntervalPath(home));
+  if (saved && Number.isFinite(Number(saved.intervalSeconds))) {
+    return clampSyncIntervalSeconds(saved.intervalSeconds);
+  }
+  return null;
+}
+
+function writeInstalledDaemonInterval(home, intervalSeconds) {
+  writeJsonAtomic(daemonIntervalPath(home), { intervalSeconds }, 0o600);
+}
+
+function clearInstalledDaemonInterval(home) {
+  rmSync(daemonIntervalPath(home), { force: true });
+}
+
+function osWakeSeconds(platform, intervalSeconds) {
+  const sec = clampSyncIntervalSeconds(intervalSeconds);
+  if (platform === 'darwin' || sec < 60) return sec;
+  const mins = Math.max(1, Math.min(60, Math.round(sec / 60)));
+  return mins * 60;
+}
+
 function vbsEscape(str) {
   return String(str).replaceAll('"', '""');
 }
@@ -236,12 +264,13 @@ export function installBackgroundDaemon({
   home = homedir(),
   executable = process.execPath,
   cliPath,
-  intervalSeconds = 300,
+  intervalSeconds = 180,
   platform = process.platform,
   dryRunSystemctl = false,
 } = {}) {
   if (!cliPath) throw new Error('cliPath is required to install background daemon.');
-  const sec = Math.max(60, Math.min(3600, Math.round(Number(intervalSeconds) || 300)));
+  const sec = clampSyncIntervalSeconds(intervalSeconds);
+  const wake = osWakeSeconds(platform, sec);
 
   if (platform === 'darwin') {
     const plistFile = launchAgentPath(home);
@@ -267,7 +296,7 @@ export function installBackgroundDaemon({
     <string>${escapeXml(join(home, '.local', 'bin'))}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
   </dict>
   <key>StartInterval</key>
-  <integer>${sec}</integer>
+  <integer>${wake}</integer>
   <key>RunAtLoad</key>
   <true/>
   <key>StandardOutPath</key>
@@ -290,13 +319,24 @@ export function installBackgroundDaemon({
         // Fallback: plist is still on disk and loads on next login.
       }
     }
-    return { kind: 'launchd', path: plistFile, intervalSeconds: sec };
+    writeInstalledDaemonInterval(home, sec);
+    return { kind: 'launchd', path: plistFile, intervalSeconds: sec, wakeSeconds: wake };
   }
 
   if (platform === 'linux') {
-    const mins = Math.max(1, Math.round(sec / 60));
     const marker = '# agy-family-sync';
-    const cronLine = `*/${mins} * * * * ${shQuote(executable)} ${shQuote(cliPath)} sync --quiet >/dev/null 2>&1 ${marker}`;
+    const once = `${shQuote(executable)} ${shQuote(cliPath)} sync --quiet`;
+    let cronLine;
+    let wakeSeconds;
+    if (sec < 60) {
+      const bursts = Math.max(1, Math.floor(55 / sec));
+      cronLine = `* * * * * i=0; while [ "$i" -lt ${bursts} ]; do ${once}; i=$((i+1)); if [ "$i" -lt ${bursts} ]; then sleep ${sec}; fi; done >/dev/null 2>&1 ${marker}`;
+      wakeSeconds = sec;
+    } else {
+      const mins = Math.max(1, Math.round(wake / 60));
+      cronLine = `*/${mins} * * * * ${once} >/dev/null 2>&1 ${marker}`;
+      wakeSeconds = mins * 60;
+    }
     if (!dryRunSystemctl) {
       let existing = '';
       try {
@@ -310,18 +350,36 @@ export function installBackgroundDaemon({
       filtered.push(cronLine);
       execFileSync('crontab', ['-'], { input: `${filtered.join('\n')}\n`, stdio: ['pipe', 'ignore', 'ignore'] });
     }
-    return { kind: 'cron', line: cronLine, intervalSeconds: mins * 60 };
+    writeInstalledDaemonInterval(home, sec);
+    return { kind: 'cron', line: cronLine, intervalSeconds: sec, wakeSeconds };
   }
 
   if (platform === 'win32') {
-    const mins = Math.max(1, Math.min(60, Math.round(sec / 60)));
     const vbsFile = windowsDaemonScriptPath(home);
     mkdirSync(dirname(vbsFile), { recursive: true });
     const runCmd = `"${executable}" "${cliPath}" sync --quiet`;
-    const vbs =
-      `' Silent background sync launcher for agy-family (zero console window flash)\r\n` +
-      `Set sh = CreateObject("WScript.Shell")\r\n` +
-      `sh.Run "${vbsEscape(runCmd)}", 0, False\r\n`;
+    let mins;
+    let wakeSeconds;
+    let vbs;
+    if (sec < 60) {
+      const bursts = Math.max(1, Math.floor(55 / sec));
+      mins = 1;
+      wakeSeconds = sec;
+      vbs =
+        `' Silent background sync launcher for agy-family (zero console window flash)\r\n` +
+        `Set sh = CreateObject("WScript.Shell")\r\n` +
+        `For i = 1 To ${bursts}\r\n` +
+        `  sh.Run "${vbsEscape(runCmd)}", 0, True\r\n` +
+        `  If i < ${bursts} Then WScript.Sleep ${sec * 1000}\r\n` +
+        `Next\r\n`;
+    } else {
+      mins = Math.max(1, Math.min(60, Math.round(wake / 60)));
+      wakeSeconds = mins * 60;
+      vbs =
+        `' Silent background sync launcher for agy-family (zero console window flash)\r\n` +
+        `Set sh = CreateObject("WScript.Shell")\r\n` +
+        `sh.Run "${vbsEscape(runCmd)}", 0, False\r\n`;
+    }
     writeFileSync(vbsFile, vbs, 'utf8');
     const taskCmd = `wscript.exe //B //NoLogo "${vbsFile}"`;
     if (!dryRunSystemctl) {
@@ -331,7 +389,8 @@ export function installBackgroundDaemon({
         { stdio: 'ignore', windowsHide: true },
       );
     }
-    return { kind: 'schtasks', taskName: WINDOWS_TASK_NAME, path: vbsFile, command: taskCmd, intervalSeconds: mins * 60 };
+    writeInstalledDaemonInterval(home, sec);
+    return { kind: 'schtasks', taskName: WINDOWS_TASK_NAME, path: vbsFile, command: taskCmd, intervalSeconds: sec, wakeSeconds };
   }
 
   return { kind: 'unsupported', platform };
@@ -340,7 +399,10 @@ export function installBackgroundDaemon({
 export function uninstallBackgroundDaemon({ home = homedir(), platform = process.platform, dryRunSystemctl = false } = {}) {
   if (platform === 'darwin') {
     const plistFile = launchAgentPath(home);
-    if (!existsSync(plistFile)) return { kind: 'launchd', removed: false };
+    if (!existsSync(plistFile)) {
+      clearInstalledDaemonInterval(home);
+      return { kind: 'launchd', removed: false };
+    }
     if (!dryRunSystemctl) {
       try {
         execFileSync('launchctl', ['unload', plistFile], { stdio: 'ignore' });
@@ -349,6 +411,7 @@ export function uninstallBackgroundDaemon({ home = homedir(), platform = process
       }
     }
     rmSync(plistFile, { force: true });
+    clearInstalledDaemonInterval(home);
     return { kind: 'launchd', removed: true, path: plistFile };
   }
 
@@ -366,6 +429,7 @@ export function uninstallBackgroundDaemon({ home = homedir(), platform = process
       if (filtered.length !== lines.length) {
         const out = filtered.filter((l) => l.trim()).join('\n');
         execFileSync('crontab', ['-'], { input: out ? `${out}\n` : '', stdio: ['pipe', 'ignore', 'ignore'] });
+        clearInstalledDaemonInterval(home);
         return { kind: 'cron', removed: true };
       }
     }
@@ -385,6 +449,7 @@ export function uninstallBackgroundDaemon({ home = homedir(), platform = process
       }
     }
     if (hadVbs) rmSync(vbsFile, { force: true });
+    if (hadVbs || taskRemoved) clearInstalledDaemonInterval(home);
     return { kind: 'schtasks', taskName: WINDOWS_TASK_NAME, removed: Boolean(hadVbs || taskRemoved), path: vbsFile };
   }
 
@@ -392,31 +457,55 @@ export function uninstallBackgroundDaemon({ home = homedir(), platform = process
 }
 
 export function inspectBackgroundDaemon({ home = homedir(), platform = process.platform, dryRunSystemctl = false } = {}) {
+  const intervalSeconds = readInstalledDaemonInterval(home);
   if (platform === 'darwin') {
     const plistFile = launchAgentPath(home);
-    return { kind: 'launchd', installed: existsSync(plistFile), path: plistFile };
+    return { kind: 'launchd', installed: existsSync(plistFile), path: plistFile, intervalSeconds };
   }
   if (platform === 'linux') {
     try {
       const existing = execFileSync('crontab', ['-l'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-      return { kind: 'cron', installed: existing.includes('# agy-family-sync') };
+      return { kind: 'cron', installed: existing.includes('# agy-family-sync'), intervalSeconds };
     } catch {
-      return { kind: 'cron', installed: false };
+      return { kind: 'cron', installed: false, intervalSeconds };
     }
   }
   if (platform === 'win32') {
     const vbsFile = windowsDaemonScriptPath(home);
     if (dryRunSystemctl || process.platform !== 'win32') {
-      return { kind: 'schtasks', taskName: WINDOWS_TASK_NAME, installed: existsSync(vbsFile), path: vbsFile };
+      return { kind: 'schtasks', taskName: WINDOWS_TASK_NAME, installed: existsSync(vbsFile), path: vbsFile, intervalSeconds };
     }
     try {
       execFileSync('schtasks', ['/Query', '/TN', WINDOWS_TASK_NAME], { stdio: 'ignore', windowsHide: true });
-      return { kind: 'schtasks', taskName: WINDOWS_TASK_NAME, installed: true, path: vbsFile };
+      return { kind: 'schtasks', taskName: WINDOWS_TASK_NAME, installed: true, path: vbsFile, intervalSeconds };
     } catch {
-      return { kind: 'schtasks', taskName: WINDOWS_TASK_NAME, installed: false, path: vbsFile };
+      return { kind: 'schtasks', taskName: WINDOWS_TASK_NAME, installed: false, path: vbsFile, intervalSeconds };
     }
   }
-  return { kind: 'unsupported', installed: false };
+  return { kind: 'unsupported', installed: false, intervalSeconds };
+}
+
+export function alignInstalledDaemonInterval({
+  home = homedir(),
+  executable = process.execPath,
+  cliPath,
+  intervalSeconds,
+  platform = process.platform,
+  dryRunSystemctl = false,
+} = {}) {
+  const status = inspectBackgroundDaemon({ home, platform, dryRunSystemctl });
+  if (!status.installed || !cliPath) return { installed: false, aligned: false };
+  const desired = clampSyncIntervalSeconds(intervalSeconds);
+  if (status.intervalSeconds === desired) return { installed: true, aligned: false, intervalSeconds: desired };
+  const res = installBackgroundDaemon({
+    home,
+    executable,
+    cliPath,
+    intervalSeconds: desired,
+    platform,
+    dryRunSystemctl,
+  });
+  return { installed: true, aligned: true, ...res };
 }
 
 // --- Zero-Token `/family` Slash Command Parser & Renderer ---
@@ -1004,17 +1093,13 @@ export function handleStop({ home = homedir(), executable = process.execPath, cl
     const cfg = readJsonSafe(join(clientConfigDir(home), 'client.json'));
     if (!cfg?.url || !cfg?.token || !cliPath) return {};
 
-    const throttlePath = join(clientConfigDir(home), 'last-hook-sync.json');
-    const prev = readJsonSafe(throttlePath);
-    if (prev && now - Number(prev.at || 0) < STOP_SYNC_THROTTLE_MS) {
-      return {};
-    }
-    writeJsonAtomic(throttlePath, { at: now }, 0o600);
+    const slot = claimAutoSyncSlot({ home, now });
+    if (!slot.claimed) return {};
 
     const child = spawnFn(executable, [cliPath, 'sync', '--quiet'], {
       detached: true,
       stdio: 'ignore',
-      env: process.env,
+      env: { ...process.env, AGY_FAMILY_SYNC_CLAIMED: '1' },
     });
     child?.unref?.();
   } catch {

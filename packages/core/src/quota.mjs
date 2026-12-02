@@ -211,7 +211,7 @@ function normalizeBucketsForOutput(rawBuckets, observedAt) {
  * Passively ingest Antigravity CLI's official `statusLine` JSON payload into `~/.config/agy-family/quota-cache.json`.
  * Never stores plaintext email — stores only SHA-256 hash + masked hint + numeric quota fractions & reset timestamps.
  */
-export function ingestStatusLineQuotaPayload(payload, { home = homedir(), now = Date.now() } = {}) {
+export function ingestStatusLineQuotaPayload(payload, { home = homedir(), now = Date.now(), source = '' } = {}) {
   if (!payload || typeof payload !== 'object' || !payload.quota || typeof payload.quota !== 'object') {
     return { captured: false, matchedMaster: false, quota: null };
   }
@@ -243,7 +243,7 @@ export function ingestStatusLineQuotaPayload(payload, { home = homedir(), now = 
     emailHash,
     accountLabel: maskedEmail || prevSlot.accountLabel || '',
     planTier: planTier || prevSlot.planTier || '',
-    source: 'agy-family-statusline',
+    source: String(source || 'agy-family-statusline').slice(0, 24) || 'agy-family-statusline',
     observedAt: now,
     updatedAt: now,
     buckets: mergedBuckets,

@@ -2,6 +2,7 @@
 // and Docker / Node.js (built-in node:sqlite).
 
 import { encodeInviteUri } from '../../core/src/invite.mjs';
+import { clampSyncIntervalSeconds } from '../../core/src/sync-interval-policy.mjs';
 import { estimateUsageUsd } from '../../core/src/pricing.mjs';
 import { normalizeModelName } from '../../core/src/protobuf.mjs';
 import { randomId, randomToken, sha256Hex, timingSafeEqualStr } from './crypto.mjs';
@@ -40,6 +41,7 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'cycleResetDay',
   'warnPct',
   'offlineAlertHours',
+  'syncIntervalSeconds',
   'timezoneOffsetMin',
   'creditsPerUsd',
   'poolTotalCredits',
@@ -1364,6 +1366,7 @@ export function createApp({
             quotaStatus: todayMember ? todayMember.quotaStatus : 'ok',
             ...capSnap,
           },
+          syncIntervalSeconds: clampSyncIntervalSeconds(settings.syncIntervalSeconds),
           pool: {
             quotaMode: todayBoard.summary.quotaMode,
             poolTotalCredits: todayBoard.summary.poolTotalCredits,
@@ -1713,6 +1716,9 @@ export function createApp({
           if (body && body.monthlyPlanCurrency !== undefined) {
             const cur = String(body.monthlyPlanCurrency || 'USD').toUpperCase();
             body.monthlyPlanCurrency = ['USD', 'CNY', 'EUR', 'JPY'].includes(cur) ? cur : 'USD';
+          }
+          if (body && body.syncIntervalSeconds !== undefined) {
+            body.syncIntervalSeconds = clampSyncIntervalSeconds(body.syncIntervalSeconds);
           }
           const stmts = [];
           for (const [k, v] of Object.entries(body || {})) {

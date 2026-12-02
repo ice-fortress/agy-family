@@ -3,12 +3,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { getOrCreateSharedDeviceId } from '../packages/core/src/index.mjs';
+import { getOrCreateSharedDeviceId, rememberServerSyncInterval } from '../packages/core/src/index.mjs';
 import {
   agyHooksPath,
   agySkillPath,
   FAMILY_HOOK_NAME,
   handlePreInvocation,
+  alignInstalledDaemonInterval,
   handleStop,
   inspectAntigravityIntegration,
   inspectBackgroundDaemon,
@@ -194,7 +195,7 @@ test('handlePreInvocation renders /family inline with 0 tokens and injects throt
   }
 });
 
-test('handleStop spawns detached quiet sync with 45s throttle, and LaunchAgent daemon installs/removes cleanly', () => {
+test('handleStop follows the board sync interval (default 180s) and the daemon installs at that interval', () => {
   const home = mkdtempSync(join(tmpdir(), 'agf-stop-'));
   try {
     const cfgDir = join(home, '.config', 'agy-family');
@@ -202,6 +203,11 @@ test('handleStop spawns detached quiet sync with 45s throttle, and LaunchAgent d
     writeFileSync(
       join(cfgDir, 'client.json'),
       JSON.stringify({ url: 'https://fam.example.com', token: 'agf_test' }),
+      'utf8',
+    );
+    writeFileSync(
+      join(cfgDir, 'sync-schedule.json'),
+      JSON.stringify({ intervalSeconds: 45, intervalSource: 'local' }),
       'utf8',
     );
 
@@ -214,20 +220,51 @@ test('handleStop spawns detached quiet sync with 45s throttle, and LaunchAgent d
     handleStop({ home, executable: '/bin/node', cliPath: '/bin/cli.mjs', now: 100_000, spawnFn: fakeSpawn });
     handleStop({ home, executable: '/bin/node', cliPath: '/bin/cli.mjs', now: 110_000, spawnFn: fakeSpawn });
     handleStop({ home, executable: '/bin/node', cliPath: '/bin/cli.mjs', now: 160_000, spawnFn: fakeSpawn });
+    handleStop({ home, executable: '/bin/node', cliPath: '/bin/cli.mjs', now: 280_000, spawnFn: fakeSpawn });
 
     assert.equal(spawned.length, 2);
     assert.deepEqual(spawned[0].args, ['/bin/cli.mjs', 'sync', '--quiet']);
     assert.equal(spawned[0].opts.detached, true);
+    assert.equal(spawned[0].opts.env.AGY_FAMILY_SYNC_CLAIMED, '1');
+
+    rememberServerSyncInterval({ home, intervalSeconds: 60, now: 300_000 });
+    handleStop({ home, executable: '/bin/node', cliPath: '/bin/cli.mjs', now: 300_000, spawnFn: fakeSpawn });
+    handleStop({ home, executable: '/bin/node', cliPath: '/bin/cli.mjs', now: 340_000, spawnFn: fakeSpawn });
+    handleStop({ home, executable: '/bin/node', cliPath: '/bin/cli.mjs', now: 360_000, spawnFn: fakeSpawn });
+    handleStop({ home, executable: '/bin/node', cliPath: '/bin/cli.mjs', now: 400_000, spawnFn: fakeSpawn });
+    assert.equal(spawned.length, 4);
 
     const inst = installBackgroundDaemon({
       home,
       executable: '/bin/node',
       cliPath: '/bin/cli.mjs',
+      intervalSeconds: 60,
       platform: 'darwin',
       dryRunSystemctl: true,
     });
     assert.equal(inst.kind, 'launchd');
+    assert.equal(inst.intervalSeconds, 60);
     assert.equal(existsSync(inst.path), true);
+    assert.match(readFileSync(inst.path, 'utf8'), /<key>StartInterval<\/key>\s*<integer>60<\/integer>/);
+    const same = alignInstalledDaemonInterval({
+      home,
+      executable: '/bin/node',
+      cliPath: '/bin/cli.mjs',
+      intervalSeconds: 60,
+      platform: 'darwin',
+      dryRunSystemctl: true,
+    });
+    assert.equal(same.aligned, false);
+    const moved = alignInstalledDaemonInterval({
+      home,
+      executable: '/bin/node',
+      cliPath: '/bin/cli.mjs',
+      intervalSeconds: 180,
+      platform: 'darwin',
+      dryRunSystemctl: true,
+    });
+    assert.equal(moved.aligned, true);
+    assert.match(readFileSync(inst.path, 'utf8'), /<key>StartInterval<\/key>\s*<integer>180<\/integer>/);
     const rem = uninstallBackgroundDaemon({ home, platform: 'darwin', dryRunSystemctl: true });
     assert.equal(rem.removed, true);
     assert.equal(existsSync(inst.path), false);
@@ -250,6 +287,46 @@ test('handleStop spawns detached quiet sync with 45s throttle, and LaunchAgent d
     const winRem = uninstallBackgroundDaemon({ home, platform: 'win32', dryRunSystemctl: true });
     assert.equal(winRem.removed, true);
     assert.equal(existsSync(winInst.path), false);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('a 5 second board interval is installed below the old 60 second floor', () => {
+  const home = mkdtempSync(join(tmpdir(), 'agf-5s-'));
+  try {
+    const mac = installBackgroundDaemon({
+      home,
+      executable: '/bin/node',
+      cliPath: '/bin/cli.mjs',
+      intervalSeconds: 5,
+      platform: 'darwin',
+      dryRunSystemctl: true,
+    });
+    assert.equal(mac.intervalSeconds, 5);
+    assert.match(readFileSync(mac.path, 'utf8'), /<integer>5<\/integer>/);
+
+    const linux = installBackgroundDaemon({
+      home,
+      executable: '/bin/node',
+      cliPath: '/bin/cli.mjs',
+      intervalSeconds: 3,
+      platform: 'linux',
+      dryRunSystemctl: true,
+    });
+    assert.equal(linux.intervalSeconds, 5);
+    assert.match(linux.line, /sleep 5/);
+
+    const win = installBackgroundDaemon({
+      home,
+      executable: 'C:\\Program Files\\nodejs\\node.exe',
+      cliPath: 'C:\\Users\\Alice\\agy-family.mjs',
+      intervalSeconds: 5,
+      platform: 'win32',
+      dryRunSystemctl: true,
+    });
+    assert.equal(win.intervalSeconds, 5);
+    assert.match(readFileSync(win.path, 'utf8'), /WScript\.Sleep 5000/);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

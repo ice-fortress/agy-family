@@ -2,6 +2,14 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.21] - 2026-12-02
+
+### Changed
+- **Dashboard & Admin UI alignment, centering, and zero unnecessary ellipsis (`packages/server-core/src/ui.mjs`)**:
+  - Removed unnecessary `text-overflow: ellipsis` / single-line clipping across KPI subtitles (`.kpi-sub`), panel captions (`.panel-caption`), model names in both telemetry & expanded member views (`.model-name`), expanded member detail headers/KV tiles/device network lines (`.detail-col-meta`, `.detail-kv-val`, `.dev-net`), custom select triggers/options (`.cselect-label`, `.cselect-opt-text`), calendar summary (`.cal-summary`), admin device rows (`.admin-dev-row`), pricing editor items, primary model table cells, and command code blocks (`.code-block` / `.empty-code`).
+  - Unified topbar control heights (`30px` for range trigger, segmented filter, and action buttons; `26px` optically centered sync pill; square `30px` theme icon button and `28px` modal close buttons) and responsive topbar wrapping (`<= 1240px`) without clipping the board title or breaking full-height desktop shell flex layout.
+  - Fixed `<button class="kpi-card clickable">` flex stretching (`align-items: stretch; width: 100%`), defined previously missing `--primary-soft` and `--danger-soft` light/dark theme tokens (restoring `.mq-tier-pill`, selected dropdown option highlight, and confirm dialog icon tint), top-aligned `.row-2` / `.row-3` form labels (`align-items: start`), unified `34px` form inputs/color pickers and `32px` Notification action buttons, aligned member admin card dots with the name row, centered `.cal-day` cells and `.gate` unlock card, added `scrollbar-gutter: stable` on `.settings-body`, and prevented dangling middots or mid-word wraps in member table cells and subscription limit rows.
+
 ## [0.6.20] - 2026-12-02
 
 ### Changed

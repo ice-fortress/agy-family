@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createApp } from '../packages/server-core/src/index.mjs';
+import { renderDashboardHtml } from '../packages/server-core/src/ui.mjs';
 import { createSqliteAdapter } from '../packages/server-node/src/db-sqlite.mjs';
 import { startNodeServer } from '../packages/server-node/src/server.mjs';
 
@@ -2021,4 +2022,15 @@ test('Node HTTP server boots cleanly and serves /health and /api/board', async (
   } finally {
     await inst.close();
   }
+});
+
+test('dashboard UI renders valid inline script, defined CSS tokens, and no unnecessary ellipsis truncation', () => {
+  const html = renderDashboardHtml({ boardTitle: 'Test Family' });
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, 'dashboard HTML should contain an inline script block');
+  assert.doesNotThrow(() => new Function(scriptMatch[1]), 'inline dashboard script must parse cleanly');
+  assert.doesNotMatch(html, /text-overflow\s*:\s*ellipsis/i, 'dashboard UI should avoid unnecessary ellipsis clipping');
+  assert.match(html, /--primary-soft:/, 'light/dark theme tokens must define --primary-soft');
+  assert.match(html, /--danger-soft:/, 'light/dark theme tokens must define --danger-soft');
+  assert.match(html, /\.row-2\s*\{[^}]*align-items:\s*start/, '.row-2 form grids should top-align labels');
 });

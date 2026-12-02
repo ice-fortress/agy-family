@@ -37,6 +37,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   :root {
     --primary: #f54e00;
     --primary-active: #d04200;
+    --primary-soft: rgba(245, 78, 0, 0.11);
     --on-primary: #ffffff;
     --canvas: #f7f7f4;
     --canvas-soft: #fafaf7;
@@ -61,6 +62,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     --warn-bg: rgba(192, 133, 50, 0.14);
     --danger: #cf2d56;
     --danger-bg: rgba(207, 45, 86, 0.11);
+    --danger-soft: rgba(207, 45, 86, 0.12);
     --me-bg: rgba(245, 78, 0, 0.045);
     --r-xs: 4px;
     --r-sm: 6px;
@@ -74,6 +76,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   [data-theme="dark"] {
     --primary: #f54e00;
     --primary-active: #ff641f;
+    --primary-soft: rgba(245, 78, 0, 0.18);
     --on-primary: #ffffff;
     --canvas: #141413;
     --canvas-soft: #1a1917;
@@ -93,6 +96,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     --warn-bg: rgba(224, 159, 62, 0.16);
     --danger: #f05277;
     --danger-bg: rgba(240, 82, 119, 0.16);
+    --danger-soft: rgba(240, 82, 119, 0.18);
     --me-bg: rgba(245, 78, 0, 0.09);
   }
 
@@ -122,21 +126,23 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   /* Single Unified 52px Cursor Console Header (No duplicate H1, no fake breadcrumb) */
   .topbar {
-    height: 52px;
+    min-height: 52px;
     flex-shrink: 0;
     background: var(--canvas);
     border-bottom: 1px solid var(--hairline);
-    padding: 0 18px;
+    padding: 6px 18px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 8px 12px;
   }
   .brand-cluster {
     display: flex;
     align-items: center;
     gap: 10px;
     min-width: 0;
+    flex-wrap: wrap;
+    row-gap: 4px;
   }
   .brand-mark {
     width: 24px;
@@ -156,14 +162,14 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     font-size: 15px;
     font-weight: 500;
     letter-spacing: -0.015em;
+    line-height: 1.25;
     color: var(--ink);
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
   .version-pill {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     height: 22px;
     padding: 0 7px;
     border-radius: var(--r-pill);
@@ -194,12 +200,14 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    padding: 2px 8px;
+    height: 26px;
+    padding: 0 5px 0 9px;
     border-radius: var(--r-pill);
     background: var(--surface-card);
     border: 1px solid var(--hairline);
     font-family: var(--font-mono);
     font-size: 11px;
+    line-height: 1;
     color: var(--muted);
     white-space: nowrap;
   }
@@ -283,11 +291,15 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     box-shadow: none;
   }
   .cselect-label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
+    word-break: break-word;
+    line-height: 1.35;
     flex: 1;
     min-width: 0;
+  }
+  .cselect-trigger.is-compact .cselect-label {
+    white-space: nowrap;
+    line-height: 1.2;
   }
   .cselect-chev {
     flex-shrink: 0;
@@ -354,9 +366,10 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     font-weight: 500;
   }
   .cselect-opt-text {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
+    word-break: break-word;
+    flex: 1;
+    min-width: 0;
   }
   .cselect-check {
     flex-shrink: 0;
@@ -404,6 +417,10 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     display: flex;
     align-items: flex-start;
     gap: 10px;
+  }
+  .confirm-head > div:last-child {
+    min-width: 0;
+    flex: 1;
   }
   .confirm-ico {
     width: 30px;
@@ -454,11 +471,12 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     display: flex;
     align-items: center;
     gap: 8px;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
   }
   .seg-group {
     display: inline-flex;
     align-items: center;
+    height: 30px;
     padding: 2px;
     border-radius: var(--r-md);
     background: var(--surface-strong);
@@ -468,18 +486,28 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     position: relative;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 5px;
+    height: 100%;
     border: none;
     background: transparent;
     color: var(--body);
     font-size: 12.5px;
     font-weight: 500;
-    padding: 4px 10px;
+    padding: 0 10px;
     border-radius: 6px;
     cursor: pointer;
     white-space: nowrap;
-    line-height: 1.2;
+    line-height: 1;
     transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+  }
+  .panel-head .seg-group {
+    height: 26px;
+    margin-left: auto;
+  }
+  .panel-head .seg-group button {
+    padding: 0 8px;
+    font-size: 11.5px;
   }
   .seg-group button:hover { color: var(--ink); }
   .seg-group button.active {
@@ -510,7 +538,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 28px;
+    height: 30px;
     padding: 0 10px;
     border-radius: var(--r-md);
     background: var(--surface-card);
@@ -634,6 +662,8 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     gap: 6px;
   }
   .cal-month-title {
+    flex: 1;
+    text-align: center;
     font-size: 12.5px;
     font-weight: 600;
     color: var(--ink);
@@ -651,6 +681,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     cursor: pointer;
     font-size: 13px;
     line-height: 1;
+    padding: 0 0 1px;
   }
   .cal-nav-btn:hover { background: var(--hover); color: var(--ink); }
   .cal-nav-btn:disabled { opacity: 0.35; cursor: not-allowed; }
@@ -666,12 +697,17 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     padding: 2px 0;
   }
   .cal-day {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     height: 28px;
+    padding: 0;
     border: none;
     background: transparent;
     color: var(--ink);
     font-size: 12px;
     font-family: var(--font-mono);
+    line-height: 1;
     border-radius: 6px;
     cursor: pointer;
     position: relative;
@@ -685,7 +721,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   .cal-day.is-today:not(.edge)::after {
     content: "";
     position: absolute;
-    bottom: 3px;
+    bottom: 2px;
     left: 50%;
     transform: translateX(-50%);
     width: 4px;
@@ -712,12 +748,14 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     padding-top: 8px;
     border-top: 1px solid var(--hairline);
   }
+  .cal-foot .btn { flex-shrink: 0; }
   .cal-summary {
     font-size: 11px;
+    line-height: 1.35;
     color: var(--muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
+    min-width: 0;
+    flex: 1;
   }
   .delta-badge {
     display: inline-flex;
@@ -765,7 +803,8 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 2px 8px;
+    flex-wrap: wrap;
     font-size: 10.5px;
     color: var(--muted);
     margin-top: 2px;
@@ -837,7 +876,8 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     align-items: center;
   }
   .pricing-edit-inline input {
-    padding: 4px 6px;
+    height: 27px;
+    padding: 0 7px;
     font-size: 11.5px;
     border-radius: 5px;
     border: 1px solid var(--hairline-strong);
@@ -856,12 +896,14 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   }
   .admin-dev-row {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
-    gap: 8px;
+    gap: 2px 8px;
+    flex-wrap: wrap;
     font-size: 11px;
+    line-height: 1.4;
     color: var(--body);
-    padding: 3px 7px;
+    padding: 4px 7px;
     border-radius: 5px;
     background: var(--canvas-soft);
   }
@@ -875,7 +917,11 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     align-items: center;
     gap: 6px;
     flex-shrink: 0;
+    flex-wrap: wrap;
   }
+  .topbar .btn { height: 30px; }
+  #themeBtn { width: 30px; padding: 0; }
+  .btn-icon { width: 28px; height: 28px; padding: 0; }
 
   /* Cursor Buttons (8px radius, hairline-only, single Cursor Orange primary) */
   .btn {
@@ -938,7 +984,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   }
   @media (min-width: 1040px) and (min-height: 760px) {
     body { overflow: hidden; }
-    .shell { height: calc(100vh - 52px); overflow: hidden; }
+    .shell { overflow: hidden; }
   }
 
   /* Compact Single-Line Reconciliation Notice */
@@ -984,8 +1030,10 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     padding: 12px 16px;
     display: flex;
     flex-direction: column;
+    align-items: stretch;
     justify-content: space-between;
-    gap: 4px;
+    gap: 5px;
+    width: 100%;
     min-width: 0;
   }
   .kpi-card.clickable {
@@ -995,10 +1043,11 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   }
   .kpi-card.clickable:hover { border-color: var(--hairline-strong); background: var(--canvas-soft); }
   .kpi-head {
+    width: 100%;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px 8px;
+    gap: 4px 8px;
     flex-wrap: wrap;
     font-size: 11.5px;
     font-weight: 500;
@@ -1006,14 +1055,25 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   }
   #heroPacingReset {
     font-size: 11px;
-    line-height: 1.3;
+    line-height: 1.35;
     text-align: right;
+    margin-left: auto;
   }
+  #kpiMasterMeta {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 5px;
+    margin-left: auto;
+    flex-wrap: wrap;
+  }
+  #kpiMasterBody { width: 100%; }
   .kpi-val-row {
     display: flex;
-    align-items: baseline;
-    gap: 8px;
-    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px 8px;
+    flex-wrap: wrap;
+    min-height: 29px;
     min-width: 0;
   }
   /* Cursor signature: weight 400 editorial display numbers with negative tracking */
@@ -1028,10 +1088,10 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   }
   .kpi-sub {
     font-size: 11.5px;
+    line-height: 1.4;
     color: var(--muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
+    word-break: break-word;
   }
 
   /* Badges & Pills */
@@ -1078,32 +1138,34 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     overflow: hidden;
   }
   .panel-head {
-    padding: 11px 16px;
+    padding: 10px 16px;
     border-bottom: 1px solid var(--hairline-soft);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 4px 10px;
+    flex-wrap: wrap;
     flex-shrink: 0;
   }
   .panel-title-wrap {
     display: flex;
     align-items: baseline;
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 2px 8px;
     min-width: 0;
   }
   .panel-h2 {
     font-size: 13.5px;
     font-weight: 600;
+    line-height: 1.35;
     color: var(--ink);
-    white-space: nowrap;
+    white-space: normal;
   }
   .panel-caption {
     font-size: 11.5px;
+    line-height: 1.4;
     color: var(--muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
   }
 
   /* Share Ribbon Strip inside Left Card */
@@ -1166,13 +1228,14 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   th.sortable:hover { color: var(--ink); }
   th.sortable.active-sort { color: var(--ink); }
   .sort-ind { display: inline-block; margin-left: 3px; font-size: 10px; color: var(--primary); }
+  .sort-ind:empty { display: none; }
   th:first-child, td:first-child { padding-left: 16px; }
   th:last-child, td:last-child { padding-right: 16px; padding-left: 18px; }
   th.r, td.r { text-align: right; }
-  th.col-cap { width: 168px; }
-  th.col-share { width: 112px; }
-  th.col-tok { width: 138px; }
-  th.col-model { width: 178px; }
+  th.col-cap { width: 180px; }
+  th.col-share { width: 118px; }
+  th.col-tok { width: 150px; }
+  th.col-model { width: 186px; }
   td {
     padding: 11px 10px;
     border-bottom: 1px solid var(--hairline-soft);
@@ -1220,6 +1283,8 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     margin-top: 3px;
   }
   .meta-sep { color: var(--muted-soft); user-select: none; }
+  .meta-chunk { display: inline-flex; align-items: center; gap: 5px; }
+  .nw { white-space: nowrap; }
   .live-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
   .live-dot.on { background: var(--good); }
   .live-dot.off { background: var(--muted-soft); }
@@ -1230,10 +1295,10 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    gap: 6px;
+    gap: 2px 6px;
+    flex-wrap: wrap;
     font-size: 11.5px;
     margin-bottom: 5px;
-    white-space: nowrap;
   }
   .meter-pct { font-weight: 600; color: var(--ink); }
   .meter-pct.warn { color: var(--warn); }
@@ -1252,7 +1317,14 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   .meter-fill.over { background: var(--danger); }
 
   .spend-cell { font-size: 14px; font-weight: 600; color: var(--ink); white-space: nowrap; }
-  .sub-cell { font-size: 11px; color: var(--muted); margin-top: 2px; white-space: nowrap; }
+  .sub-cell { font-size: 11px; line-height: 1.35; color: var(--muted); margin-top: 2px; }
+  td.r .sub-cell {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 1px 7px;
+  }
+  .model-cell-main { font-size: 13px; font-weight: 500; line-height: 1.35; color: var(--ink); word-break: break-word; }
 
   /* Expanded Row 3-Col Sub-Pane */
   .detail-grid {
@@ -1275,23 +1347,25 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 4px 8px;
+    flex-wrap: wrap;
     padding-bottom: 8px;
     border-bottom: 1px solid var(--hairline-soft);
   }
   .detail-col h4 {
     font-size: 12px;
     font-weight: 600;
+    line-height: 1.35;
     color: var(--ink);
     margin: 0;
-    white-space: nowrap;
   }
   .detail-col-meta {
     font-size: 11px;
+    line-height: 1.35;
     color: var(--muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
+    margin-left: auto;
+    text-align: right;
   }
   .detail-win-list {
     display: flex;
@@ -1302,8 +1376,25 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    gap: 8px;
+    gap: 2px 8px;
+    flex-wrap: wrap;
     font-size: 11.5px;
+    line-height: 1.35;
+    margin-bottom: 4px;
+  }
+  .detail-win-head > span:last-child {
+    margin-left: auto;
+    text-align: right;
+  }
+  .detail-win-sub {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2px 8px;
+    flex-wrap: wrap;
+    font-size: 10.5px;
+    line-height: 1.35;
+    color: var(--muted);
     margin-bottom: 4px;
   }
   .detail-kv-grid {
@@ -1328,12 +1419,15 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     margin-bottom: 2px;
   }
   .detail-kv-val {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0 4px;
     font-size: 11px;
     font-weight: 500;
+    line-height: 1.35;
     color: var(--ink);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    word-break: break-word;
   }
   .detail-kv-val span {
     color: var(--muted);
@@ -1381,7 +1475,8 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 2px 8px;
+    flex-wrap: wrap;
     min-width: 0;
   }
   .dev-id-grp {
@@ -1395,14 +1490,14 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   }
   .dev-id-tag { font-weight: 600; color: var(--ink); }
   .dev-id-grp .ntag { padding: 0 5px; font-size: 10px; line-height: 1.5; }
-  .dev-time { font-size: 10.5px; color: var(--muted); white-space: nowrap; flex-shrink: 0; }
+  .dev-time { font-size: 10.5px; color: var(--muted); white-space: nowrap; flex-shrink: 0; margin-left: auto; }
   .dev-net {
     font-size: 10.5px;
+    line-height: 1.35;
     color: var(--muted);
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
+    word-break: break-word;
   }
   .dev-usage {
     font-size: 10.5px;
@@ -1410,6 +1505,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     font-weight: 500;
     white-space: nowrap;
     flex-shrink: 0;
+    margin-left: auto;
   }
   .detail-model-list {
     display: flex;
@@ -1424,9 +1520,10 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   .detail-model-head {
     display: flex;
     justify-content: space-between;
-    align-items: center;
+    align-items: flex-start;
     gap: 8px;
     font-size: 11.5px;
+    line-height: 1.35;
   }
   .detail-model-track {
     width: 100%;
@@ -1450,7 +1547,8 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    gap: 2px 6px;
+    flex-wrap: wrap;
     font-size: 11px;
     font-weight: 600;
     color: var(--danger);
@@ -1465,6 +1563,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     font-weight: 400;
     color: var(--muted);
     flex-shrink: 0;
+    margin-left: auto;
   }
   .detail-audit-body {
     margin-top: 4px;
@@ -1480,7 +1579,8 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 2px 8px;
+    flex-wrap: wrap;
     font-size: 11px;
     color: var(--muted);
   }
@@ -1515,9 +1615,10 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     background: var(--surface-card);
     border: 1px solid var(--hairline);
     font-size: 12px;
+    line-height: 1.5;
     color: var(--ink);
-    overflow-x: auto;
-    white-space: nowrap;
+    white-space: pre-wrap;
+    word-break: break-all;
   }
 
   /* Right Column: Stacked Activity Chart + Model Mix */
@@ -1536,7 +1637,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     justify-content: space-between;
     overflow: auto;
   }
-  .svg-wrap { position: relative; width: 100%; flex: 1; display: flex; align-items: center; min-height: 120px; }
+  .svg-wrap { position: relative; width: 100%; flex: 1; display: flex; align-items: center; justify-content: center; min-height: 120px; }
   .svg-chart { width: 100%; height: auto; max-height: 175px; aspect-ratio: 560 / 150; display: block; overflow: visible; }
   .h-bar-rect { transition: fill-opacity 0.12s ease; }
   .h-bar-g:hover .h-bar-rect { fill-opacity: 1; }
@@ -1544,7 +1645,10 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     position: absolute;
     top: 0;
     right: 0;
+    max-width: 100%;
     font-size: 11px;
+    line-height: 1.35;
+    text-align: right;
     color: var(--ink);
     background: var(--surface-card);
     border: 1px solid var(--hairline-strong);
@@ -1560,22 +1664,34 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   .model-list { display: flex; flex-direction: column; gap: 9px; width: 100%; }
   .model-row {
     display: flex;
-    align-items: baseline;
+    align-items: flex-start;
     justify-content: space-between;
     gap: 8px;
     font-size: 12px;
+    line-height: 1.35;
     margin-bottom: 3px;
   }
   .model-name {
     display: inline-flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 6px;
     font-weight: 500;
+    line-height: 1.35;
     color: var(--ink);
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    flex: 1;
+  }
+  .model-name .dot {
+    margin-top: 4.5px;
+    flex-shrink: 0;
+  }
+  .model-name-text {
+    min-width: 0;
+    flex: 1;
+    word-break: break-word;
+  }
+  .model-name-text .ntag {
+    vertical-align: 1px;
   }
   .tok-strip {
     margin-top: 10px;
@@ -1616,11 +1732,17 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 4px 12px;
+    flex-wrap: wrap;
     font-size: 11px;
+    line-height: 1.4;
     color: var(--muted);
     flex-shrink: 0;
     padding: 0 2px;
+  }
+  .foot > span:last-child {
+    white-space: nowrap;
+    margin-left: auto;
   }
 
   /* Cursor Settings-Style 2-Pane Modal & Guide Modal */
@@ -1719,6 +1841,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     flex: 1;
     padding: 18px 22px 28px;
     overflow-y: auto;
+    scrollbar-gutter: stable;
   }
   .tab-pane { display: none; }
   .tab-pane.active {
@@ -1746,8 +1869,8 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   .sec-h { font-size: 13px; font-weight: 600; color: var(--ink); margin: 14px 0 8px; }
   .sec-h:first-child { margin-top: 0; }
-  .field { margin-bottom: 8px; }
-  .field label { display: block; font-size: 12px; color: var(--body); margin-bottom: 3px; font-weight: 500; }
+  .field { margin-bottom: 8px; min-width: 0; }
+  .field label { display: block; font-size: 12px; line-height: 1.4; color: var(--body); margin-bottom: 4px; font-weight: 500; }
   .field input, .field select {
     width: 100%;
     height: 34px;
@@ -1762,13 +1885,13 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     border-color: var(--primary);
     outline: none;
   }
-  .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: end; }
-  .row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; align-items: end; }
+  .row-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: start; }
+  .row-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: start; }
   .color-row {
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 36px;
+    height: 34px;
     padding: 0 10px;
     border-radius: var(--r-md);
     border: 1px solid var(--hairline-strong);
@@ -1824,8 +1947,34 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 8px 12px;
     flex-wrap: wrap;
+  }
+  .member-admin-info {
+    min-width: 0;
+    flex: 1 1 240px;
+  }
+  .member-admin-name-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+    row-gap: 3px;
+  }
+  .member-admin-meta {
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--muted);
+    margin-top: 3px;
+    word-break: break-word;
+  }
+  .member-admin-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+    margin-left: auto;
   }
   .member-edit-form {
     margin-top: 10px;
@@ -1837,7 +1986,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   .log-list { display: flex; flex-direction: column; gap: 6px; }
   .log-row {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
     gap: 10px;
     padding: 8px 11px;
@@ -1845,6 +1994,15 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     background: var(--canvas-soft);
     border: 1px solid var(--hairline);
     font-size: 12px;
+    line-height: 1.45;
+  }
+  .log-row > div:first-child {
+    min-width: 0;
+    flex: 1;
+    word-break: break-word;
+  }
+  .log-row .btn {
+    flex-shrink: 0;
   }
   .guide-card {
     background: var(--canvas-soft);
@@ -1856,17 +2014,20 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   }
   .code-block {
     margin-top: 8px;
-    padding: 9px 11px;
+    padding: 8px 11px;
     border-radius: var(--r-md);
     background: var(--surface-card);
     border: 1px solid var(--hairline);
     font-size: 11.5px;
-    overflow-x: auto;
-    white-space: pre;
+    line-height: 1.5;
+    min-width: 0;
+    white-space: pre-wrap;
+    word-break: break-all;
   }
   .gate {
-    max-width: 380px;
-    margin: 90px auto;
+    width: 100%;
+    max-width: 400px;
+    margin: auto;
     padding: 24px;
     border-radius: var(--r-lg);
     background: var(--surface-card);
@@ -1882,6 +2043,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     display: inline-flex;
     align-items: center;
     gap: 7px;
+    max-width: calc(100vw - 24px);
     padding: 8px 14px;
     border-radius: var(--r-pill);
     background: var(--ink);
@@ -1889,10 +2051,11 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     border: 1px solid var(--hairline-strong);
     font-size: 12.5px;
     font-weight: 500;
+    line-height: 1.4;
     pointer-events: none;
     opacity: 0;
     transition: opacity 0.16s ease, transform 0.16s ease;
-    white-space: nowrap;
+    white-space: normal;
   }
   .toast.show {
     opacity: 1;
@@ -2076,9 +2239,9 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   }
   .mq-row {
     display: grid;
-    grid-template-columns: 44px 1fr 1fr;
+    grid-template-columns: 48px minmax(0, 1fr) minmax(0, 1fr);
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     font-size: 11px;
   }
   .mq-fam {
@@ -2095,13 +2258,14 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   .mq-slot-top {
     display: flex;
     justify-content: space-between;
-    align-items: baseline;
-    gap: 4px;
+    align-items: center;
+    gap: 2px 4px;
+    flex-wrap: wrap;
     font-size: 10.5px;
+    line-height: 1.25;
     color: var(--muted);
-    white-space: nowrap;
   }
-  .mq-slot-top strong { font-weight: 600; color: var(--ink); }
+  .mq-slot-top strong { font-weight: 600; color: var(--ink); margin-left: auto; }
   .mq-slot-top strong.ok { color: var(--good); }
   .mq-slot-top strong.low { color: var(--warn); }
   .mq-slot-top strong.limited { color: var(--danger); }
@@ -2137,8 +2301,11 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   .mq-gauge-head {
     display: flex;
     justify-content: space-between;
-    align-items: baseline;
+    align-items: center;
+    gap: 4px 8px;
+    flex-wrap: wrap;
     font-size: 11.5px;
+    line-height: 1.35;
     color: var(--muted);
   }
   .mq-gauge-val {
@@ -2159,6 +2326,9 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     }
   }
 
+  @media (max-width: 1240px) {
+    .topbar { padding: 8px 16px; flex-wrap: wrap; }
+  }
   @media (max-width: 1039px) {
     body { overflow: auto; }
     .topbar { height: auto; padding: 10px 14px; flex-wrap: wrap; }
@@ -2167,11 +2337,12 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     .telemetry-col { grid-template-rows: auto auto; }
     .detail-grid { grid-template-columns: 1fr; }
     .settings-modal { flex-direction: column; height: 90vh; }
-    .settings-sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--hairline); padding: 10px 12px; }
+    .settings-sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--hairline); padding: 10px 12px; gap: 8px; }
     .sidebar-nav { flex-direction: row; overflow-x: auto; }
     .sidebar-nav button { width: auto; white-space: nowrap; }
   }
   @media (max-width: 600px) {
+    .brand-title { white-space: normal; }
     .kpi-grid { grid-template-columns: 1fr; }
     .row-2, .row-3 { grid-template-columns: 1fr; }
     .detail-grid { grid-template-columns: 1fr; }
@@ -2188,7 +2359,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.20 · 点击查看更新方式">v0.6.20</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.21 · 点击查看更新方式">v0.6.21</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2352,7 +2523,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       <div class="panel-card">
         <div class="panel-load-line" aria-hidden="true"></div>
         <div class="panel-head">
-          <div style="display:flex;align-items:center;gap:8px;min-width:0">
+          <div style="display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap;min-width:0">
             <h2 class="panel-h2" id="chartHeading" data-i18n="hourlyTitle">最近 24 小时用量占比节律</h2>
             <button type="button" id="telemetryFocusChip" class="focus-chip" style="display:none"></button>
           </div>
@@ -2384,7 +2555,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono" id="footerVersion">agy-family v0.6.20 · MIT</span>
+    <span class="mono" id="footerVersion">agy-family v0.6.21 · MIT</span>
   </footer>
 </main>
 
@@ -2393,7 +2564,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="modal-card">
     <div class="modal-head">
       <h2 data-i18n="guideTitle">30 秒加入家庭组（零隐私泄露）</h2>
-      <button class="btn btn-sm btn-ghost" id="closeGuide">✕</button>
+      <button class="btn btn-ghost btn-icon" id="closeGuide" title="Close" aria-label="Close">✕</button>
     </div>
     <div id="guideBody"></div>
   </div>
@@ -2418,14 +2589,14 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.20</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.21</div>
       </div>
     </aside>
 
     <div class="settings-main">
       <div class="settings-topbar">
         <span class="settings-pane-title" id="adminActiveTitle" data-i18n="adminPanel">家庭组管理</span>
-        <button class="btn btn-sm btn-ghost" id="closeAdmin" title="Close">✕</button>
+        <button class="btn btn-ghost btn-icon" id="closeAdmin" title="Close" aria-label="Close">✕</button>
       </div>
 
       <div id="adminAuthBox" class="settings-body">
@@ -2510,7 +2681,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
             </div>
             <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
               <div class="code-block mono" style="flex:1;margin:0" id="masterCliCmd">agy-family sync --refresh-quota</div>
-              <button type="button" class="btn btn-sm" id="copyMasterCmdBtn" data-i18n="copyCmd">复制</button>
+              <button type="button" class="btn" id="copyMasterCmdBtn" style="flex-shrink:0" data-i18n="copyCmd">复制</button>
             </div>
           </div>
         </div>
@@ -2528,7 +2699,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
             </div>
             <div class="field">
               <label data-i18n="syncIntervalHintLbl">同步说明</label>
-              <div id="syncIntervalHint" style="font-size:12px;color:var(--body);line-height:1.5;padding-top:6px" data-i18n="syncIntervalHint">Stop hook 与 sync --watch 共用。用量和订阅额度同一次上传。还没同步到这个值时用 180 秒。</div>
+              <div id="syncIntervalHint" style="font-size:12px;color:var(--body);line-height:1.45;min-height:34px;display:flex;align-items:center" data-i18n="syncIntervalHint">Stop hook 与 sync --watch 共用。用量和订阅额度同一次上传。还没同步到这个值时用 180 秒。</div>
             </div>
           </div>
           <div class="field">
@@ -2556,11 +2727,11 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
           </div>
 
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;margin-bottom:10px;border-radius:var(--r-md);background:var(--canvas-soft);border:1px solid var(--hairline);flex-wrap:wrap">
-            <div>
+            <div style="min-width:0;flex:1 1 260px">
               <div style="font-size:12px;font-weight:600;color:var(--ink)" data-i18n="pricingTierLbl">三级缓存定价（自定义 → models.dev / LiteLLM 实时同步 → 内置兜底）</div>
-              <div id="pricingCacheStatus" class="mono" style="font-size:11px;color:var(--muted);margin-top:2px">—</div>
+              <div id="pricingCacheStatus" class="mono" style="font-size:11px;color:var(--muted);margin-top:2px;line-height:1.4">—</div>
             </div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex-shrink:0">
               <button type="button" class="btn btn-sm" id="togglePricingEditorBtn">查看 / 自定义单价</button>
               <button type="button" class="btn btn-sm" id="syncPricingBtn" data-i18n="syncPricingBtn">同步最新定价</button>
             </div>
@@ -2568,7 +2739,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
           <div id="pricingEditorBox" class="pricing-editor">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-              <input id="pricingSearchInput" placeholder="搜索模型（如 gemini-4 / opus / flash）" style="flex:1;min-width:160px;padding:5px 8px;font-size:12px;border-radius:6px;border:1px solid var(--hairline-strong);background:var(--canvas-soft);color:var(--ink)" />
+              <input id="pricingSearchInput" placeholder="搜索模型（如 gemini-4 / opus / flash）" style="flex:1;min-width:160px;height:30px;padding:0 9px;font-size:12px;border-radius:6px;border:1px solid var(--hairline-strong);background:var(--canvas-soft);color:var(--ink)" />
               <span class="mono" style="font-size:11px;color:var(--muted)">$/1M · In / Out / Cache</span>
             </div>
             <div id="pricingEditorList" class="pricing-list"></div>
@@ -2630,7 +2801,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;margin-bottom:14px;align-items:center">
             <button type="button" class="btn btn-primary" id="saveNotifyBtn" data-i18n="saveNotify">保存通知设置</button>
-            <button type="button" class="btn btn-sm" id="testWebhookBtn" data-i18n="testWebhook">发送测试通知</button>
+            <button type="button" class="btn" id="testWebhookBtn" data-i18n="testWebhook">发送测试通知</button>
             <span id="notifyMsg" class="msg-line" style="margin:0;color:var(--good)"></span>
           </div>
 
@@ -3012,12 +3183,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.20');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.21');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.20';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.21';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3034,7 +3205,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.20').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.21').replace(/^v/i, '').trim();
   const upgradeCmd = 'npm i -g agy-family@latest && agy-family hook on && agy-family sync';
   if (lang === 'zh') {
     el.innerHTML =
@@ -3046,7 +3217,7 @@ function renderGuideBody() {
         '<div style="color:var(--body);margin-top:6px;line-height:1.6">已加入的成员无需重新填邀请码，运行下方命令即可升级到最新版并刷新 <code>statusLine</code> 协同额度采集：</div>' +
         '<div style="display:flex;align-items:center;gap:8px;margin-top:8px">' +
           '<div class="code-block mono" style="flex:1;margin:0">' + esc(upgradeCmd) + '</div>' +
-          '<button type="button" class="btn btn-sm" id="copyUpgradeCmdBtn">复制</button>' +
+          '<button type="button" class="btn" id="copyUpgradeCmdBtn" style="flex-shrink:0">复制</button>' +
         '</div>' +
       '</div>' +
       '<div class="guide-card"><strong>统一 CLI 一行接入（Windows / macOS / Linux · 桌面 IDE 与 agy CLI 通用）</strong>' +
@@ -3065,7 +3236,7 @@ function renderGuideBody() {
         '<div style="color:var(--body);margin-top:6px;line-height:1.6">Existing members keep their credentials and do not need to re-join. Run one line to upgrade and refresh <code>statusLine</code> quota sync:</div>' +
         '<div style="display:flex;align-items:center;gap:8px;margin-top:8px">' +
           '<div class="code-block mono" style="flex:1;margin:0">' + esc(upgradeCmd) + '</div>' +
-          '<button type="button" class="btn btn-sm" id="copyUpgradeCmdBtn">Copy</button>' +
+          '<button type="button" class="btn" id="copyUpgradeCmdBtn" style="flex-shrink:0">Copy</button>' +
         '</div>' +
       '</div>' +
       '<div class="guide-card"><strong>Unified One-Line CLI Setup (Windows / macOS / Linux · Desktop IDE &amp; agy CLI)</strong>' +
@@ -3170,8 +3341,8 @@ function renderInitialSkeleton() {
       '<tr>' +
         '<td><div class="member-cell"><span class="skel" style="width:8px;height:8px;border-radius:50%"></span><div><div class="skel" style="width:110px;height:13px;margin-bottom:6px"></div><div class="skel" style="width:74px;height:10px"></div></div></div></td>' +
         '<td><div class="meter-box"><div class="skel" style="width:100%;height:10px;margin-bottom:6px"></div><div class="skel" style="width:100%;height:5px;border-radius:999px"></div></div></td>' +
-        '<td class="r"><div class="skel" style="width:46px;height:14px;margin-bottom:5px"></div><div class="skel" style="width:64px;height:10px"></div></td>' +
-        '<td class="r"><div class="skel" style="width:60px;height:14px;margin-bottom:5px"></div><div class="skel" style="width:76px;height:10px"></div></td>' +
+        '<td class="r"><div class="skel" style="display:block;margin-left:auto;width:46px;height:14px;margin-bottom:5px"></div><div class="skel" style="display:block;margin-left:auto;width:64px;height:10px"></div></td>' +
+        '<td class="r"><div class="skel" style="display:block;margin-left:auto;width:60px;height:14px;margin-bottom:5px"></div><div class="skel" style="display:block;margin-left:auto;width:76px;height:10px"></div></td>' +
         '<td><div class="skel" style="width:120px;height:13px;margin-bottom:5px"></div><div class="skel" style="width:54px;height:10px"></div></td>' +
       '</tr>'
     ).join('');
@@ -3228,7 +3399,7 @@ async function fetchBoard(opts) {
             '</p>' +
             '<div style="display:flex;align-items:center;gap:8px;margin-bottom:14px">' +
               '<div class="code-block mono" style="flex:1;margin:0;text-align:left">agy-family open</div>' +
-              '<button type="button" class="btn btn-primary btn-sm" id="copyOpenCmdBtn">' + esc(lang === 'zh' ? '复制' : 'Copy') + '</button>' +
+              '<button type="button" class="btn btn-primary" id="copyOpenCmdBtn" style="flex-shrink:0">' + esc(lang === 'zh' ? '复制' : 'Copy') + '</button>' +
             '</div>' +
             '<div style="font-size:11.5px;color:var(--muted);margin-bottom:14px">' +
               esc(lang === 'zh'
@@ -3512,15 +3683,14 @@ async function loadMemberDetail(memberId, opts) {
       const st = poolObj.status || 'ok';
       const barPct = Math.min(100, Number(poolObj.quotaUsedPct) || 0);
       const cd = fmtResetCountdown(poolObj.resetInMs);
-      const resetNote = cd ? ' · ' + (lang === 'zh' ? cd + ' 重置' : cd) : '';
-      const rightTxt =
-        '<strong style="color:var(--ink)">' + (lang === 'zh' ? '已用 ' : '') + (poolObj.quotaUsedPct || 0) + '%</strong> ' +
-        '<span style="color:var(--muted)">(' + (lang === 'zh' ? '总池 ' : 'pool ') + (poolObj.memberPoolPct || 0) + '% / ' + quotaPct + '%' + esc(resetNote) + ')</span>';
+      const poolTxt = (lang === 'zh' ? '总池 ' : 'Pool ') + (poolObj.memberPoolPct || 0) + '% / ' + quotaPct + '%';
+      const resetTxt = cd ? (lang === 'zh' ? cd + ' 后重置' : 'resets in ' + cd) : '';
       return '<div>' +
-        '<div class="detail-win-head">' +
+        '<div class="detail-win-head" style="margin-bottom:2px">' +
           '<span style="color:var(--body)">' + esc(lbl) + '</span>' +
-          '<span class="mono">' + rightTxt + '</span>' +
+          '<span class="mono"><strong style="color:var(--ink)">' + (lang === 'zh' ? '已用 ' : 'Used ') + (poolObj.quotaUsedPct || 0) + '%</strong></span>' +
         '</div>' +
+        '<div class="detail-win-sub mono"><span>' + esc(poolTxt) + '</span>' + (resetTxt ? '<span>' + esc(resetTxt) + '</span>' : '') + '</div>' +
         '<div class="meter-track"><div class="meter-fill ' + esc(st) + '" style="width:' + barPct + '%"></div></div>' +
       '</div>';
     };
@@ -3620,8 +3790,8 @@ async function loadMemberDetail(memberId, opts) {
           const w = Math.max(3, Math.min(100, Number(m.sharePct) || 0));
           return '<div class="detail-model-item" title="' + esc(rTip) + '">' +
             '<div class="detail-model-head">' +
-              '<span class="model-name"><span class="dot" style="width:6px;height:6px;background:' + c + '"></span>' + esc(m.model) + (m.isEstimated ? ' <span class="ntag ntag-gray" title="' + esc(estTip) + '">est</span>' : '') + '</span>' +
-              '<span class="mono" style="white-space:nowrap"><strong style="color:var(--ink)">' + fmtPct(m.sharePct, m.usd) + '</strong> <span style="color:var(--muted)">(' + fmtUsd(m.usd) + ')</span></span>' +
+              '<span class="model-name"><span class="dot" style="width:6px;height:6px;background:' + c + '"></span><span class="model-name-text">' + esc(m.model) + (m.isEstimated ? ' <span class="ntag ntag-gray" title="' + esc(estTip) + '">est</span>' : '') + '</span></span>' +
+              '<span class="mono" style="white-space:nowrap;flex-shrink:0"><strong style="color:var(--ink)">' + fmtPct(m.sharePct, m.usd) + '</strong> <span style="color:var(--muted)">(' + fmtUsd(m.usd) + ')</span></span>' +
             '</div>' +
             '<div class="detail-model-track"><div class="detail-model-fill" style="width:' + w + '%;background:' + c + '"></div></div>' +
           '</div>';
@@ -3853,7 +4023,7 @@ function renderMemberRows(d) {
     subParts.push((lang === 'zh' ? '参考 ' : 'ref ') + fmtUsd(m.usedUsd));
 
     const emailHintHtml = m.emailHint
-      ? '<span class="meta-sep">·</span><span class="mono" style="color:var(--body)">' + esc(m.emailHint) + '</span>'
+      ? '<span class="meta-chunk"><span class="meta-sep">·</span><span class="mono" style="color:var(--body)">' + esc(m.emailHint) + '</span></span>'
       : '';
     const curServerVer = d.serverVersion || boardServerVersion || adminServerVersion || '';
     const clientVerTag = renderClientVersionTag(m.lastClientKind, m.lastClientVersion, curServerVer, { showUnknown: Boolean(m.lastSeenAt) });
@@ -3892,7 +4062,7 @@ function renderMemberRows(d) {
       devMetaBits.push(m.deviceCount + (lang === 'zh' ? ' 台设备' : ' dev'));
     }
     const devMetaHtml = devMetaBits.length
-      ? devMetaBits.map((bit) => '<span class="meta-sep">·</span><span class="mono" style="opacity:.88">' + esc(bit) + '</span>').join('')
+      ? devMetaBits.map((bit) => '<span class="meta-chunk"><span class="meta-sep">·</span><span class="mono" style="opacity:.88">' + esc(bit) + '</span></span>').join('')
       : '';
 
     let rowHtml = '<tr class="member-row' + (isMe ? ' is-me' : '') + (isExpanded ? ' is-expanded' : '') + '" data-member-id="' + esc(m.id) + '">' +
@@ -3900,16 +4070,16 @@ function renderMemberRows(d) {
         '<span class="toggle-tri' + (isExpanded ? ' open' : '') + '">' + triSvg + '</span>' +
         '<div class="member-info">' +
           '<div class="member-name-row"><span class="dot" style="background:' + esc(m.color) + '"></span><span class="member-name">' + esc(m.name) + '</span>' + roleTag + meTag + acctTag + clientVerTag + memQuotaTag + statusTag + integrityTag + '</div>' +
-          '<div class="member-sub"><span class="live-dot ' + (m.online ? 'on' : 'off') + '"></span><span>' + esc(m.online ? t('online') : t('offline')) + ' ' + esc(fmtAgo(m.lastSeenAt)) + '</span>' + emailHintHtml + devMetaHtml + '</div>' +
+          '<div class="member-sub"><span class="meta-chunk"><span class="live-dot ' + (m.online ? 'on' : 'off') + '"></span><span>' + esc(m.online ? t('online') : t('offline')) + ' ' + esc(fmtAgo(m.lastSeenAt)) + '</span></span>' + emailHintHtml + devMetaHtml + '</div>' +
         '</div>' +
       '</div></td>' +
       '<td><div class="meter-box"' + (meterTip ? ' title="' + esc(meterTip) + '"' : '') + '>' +
         '<div class="meter-top">' + meterLeft + meterRight + '</div>' +
         '<div class="meter-track"><div class="meter-fill ' + esc(qStatus) + '" style="width:' + barW + '%"></div></div>' +
       '</div></td>' +
-      '<td class="r"><div class="spend-cell mono">' + fmtPct(m.sharePct, m.usedUsd) + '</div><div class="sub-cell mono">' + esc(subParts.join(' · ')) + '</div></td>' +
-      '<td class="r"><div class="mono" style="font-weight:500">' + fmtTok(m.usedTokens) + '</div><div class="sub-cell mono">' + m.steps + (lang === 'zh' ? ' 轮' : ' steps') + (m.cacheHitPct > 0 ? ' · ' + m.cacheHitPct + '% ' + (lang === 'zh' ? '缓存' : 'cache') : '') + '</div></td>' +
-      '<td><div style="font-size:13px;font-weight:500;white-space:nowrap">' + primaryModel + '</div><div class="sub-cell mono">' + esc(clientSub) + '</div></td>' +
+      '<td class="r"><div class="spend-cell mono">' + fmtPct(m.sharePct, m.usedUsd) + '</div><div class="sub-cell mono">' + subParts.map((p) => '<span class="nw">' + esc(p) + '</span>').join('') + '</div></td>' +
+      '<td class="r"><div class="mono" style="font-weight:500">' + fmtTok(m.usedTokens) + '</div><div class="sub-cell mono"><span class="nw">' + m.steps + (lang === 'zh' ? ' 轮' : ' steps') + '</span>' + (m.cacheHitPct > 0 ? '<span class="nw">' + m.cacheHitPct + '% ' + (lang === 'zh' ? '缓存' : 'cache') + '</span>' : '') + '</div></td>' +
+      '<td><div class="model-cell-main">' + primaryModel + '</div><div class="sub-cell mono">' + esc(clientSub) + '</div></td>' +
     '</tr>';
     if (isExpanded) {
       rowHtml += '<tr class="detail-row"><td colspan="5" id="detail-cell-' + esc(m.id) + '"></td></tr>';
@@ -4267,8 +4437,8 @@ function renderModelBreakdown(d) {
       const rowTitle = rateStr ? (lang === 'zh' ? '生效单价 (每 1M In/Out/Cache)：' : 'Rate per 1M: ') + rateStr : '';
       return '<div title="' + esc(rowTitle) + '">' +
         '<div class="model-row">' +
-          '<span class="model-name"><span class="dot" style="background:' + c + '"></span>' + esc(m.model) + (m.isEstimated ? ' <span class="ntag ntag-gray" title="' + esc(estTip) + '">est</span>' : '') + '</span>' +
-          '<span class="mono" style="font-size:11.5px;flex-shrink:0"><strong style="color:var(--ink);font-weight:500">' + fmtPct(m.sharePct, m.usd) + '</strong> <span style="color:var(--muted)">(' + fmtUsd(m.usd) + ')</span></span>' +
+          '<span class="model-name"><span class="dot" style="background:' + c + '"></span><span class="model-name-text">' + esc(m.model) + (m.isEstimated ? ' <span class="ntag ntag-gray" title="' + esc(estTip) + '">est</span>' : '') + '</span></span>' +
+          '<span class="mono" style="font-size:11.5px;white-space:nowrap;flex-shrink:0"><strong style="color:var(--ink);font-weight:500">' + fmtPct(m.sharePct, m.usd) + '</strong> <span style="color:var(--muted)">(' + fmtUsd(m.usd) + ')</span></span>' +
         '</div>' +
         '<div class="meter-track"><div class="meter-fill" style="width:' + barPct + '%;background:' + c + '"></div></div>' +
         (metaLeft || rateStr ? '<div class="model-meta mono"><span>' + esc(metaLeft) + '</span><span>' + esc(rateStr) + '</span></div>' : '') +
@@ -4542,31 +4712,32 @@ async function loadAdmin() {
             const geo = dv.lastCountry ? (dv.lastCity ? dv.lastCountry + ' · ' + dv.lastCity : dv.lastCountry) : '';
             const ipTxt = dv.lastIp || '—';
             return '<div class="admin-dev-row mono">' +
-              '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
+              '<span style="min-width:0;word-break:break-word">' +
                 '<span style="color:var(--muted)">' + esc(shortId) + '</span> · ' +
                 esc(plat + ver) + ' · ' +
                 '<span class="admin-dev-ip">' + esc(ipTxt) + '</span>' +
                 (geo ? ' <span style="color:var(--muted)">(' + esc(geo) + ')</span>' : '') +
               '</span>' +
-              '<span style="color:var(--muted);flex-shrink:0">' + esc(fmtAgo(dv.lastSeenAt)) + '</span>' +
+              '<span style="color:var(--muted);flex-shrink:0;margin-left:auto">' + esc(fmtAgo(dv.lastSeenAt)) + '</span>' +
             '</div>';
           }).join('') + '</div>'
         : '';
 
       return '<div class="member-admin-card" data-mid="' + esc(m.id) + '">' +
         '<div class="member-admin-row">' +
-          '<div style="display:flex;align-items:center;gap:9px">' +
-            '<span class="dot" style="background:' + esc(m.color) + '"></span>' +
-            '<div><strong style="font-weight:600">' + esc(m.name) + '</strong>' +
-              (isMgr ? ' <span class="ntag ntag-gray">' + esc(t('roleManagerShort')) + '</span>' : '') +
+          '<div class="member-admin-info">' +
+            '<div class="member-admin-name-row">' +
+              '<span class="dot" style="background:' + esc(m.color) + '"></span>' +
+              '<strong style="font-weight:600">' + esc(m.name) + '</strong>' +
+              (isMgr ? '<span class="ntag ntag-gray">' + esc(t('roleManagerShort')) + '</span>' : '') +
               acctAdminTag +
               verTag +
               multiDevTag +
-              (paused ? ' <span class="ntag ntag-warn">' + esc(t('pausedTag')) + '</span>' : '') +
-              '<div style="font-size:11px;color:var(--muted)" class="mono">' + esc(fmtAgo(m.last_seen_at)) + (qHint ? ' · ' + esc(qHint) : '') + esc(emailInfo) + '</div>' +
+              (paused ? '<span class="ntag ntag-warn">' + esc(t('pausedTag')) + '</span>' : '') +
             '</div>' +
+            '<div class="member-admin-meta mono">' + esc(fmtAgo(m.last_seen_at)) + (qHint ? ' · ' + esc(qHint) : '') + esc(emailInfo) + '</div>' +
           '</div>' +
-          '<div style="display:flex;gap:4px;flex-wrap:wrap">' +
+          '<div class="member-admin-actions">' +
             '<button class="btn btn-sm" data-act="edit" data-id="' + esc(m.id) + '">' + esc(t('edit')) + '</button>' +
             '<button class="btn btn-sm" data-act="toggle" data-id="' + esc(m.id) + '" data-active="' + (m.active ? '1' : '0') + '">' + esc(paused ? t('resume') : t('pause')) + '</button>' +
             '<button class="btn btn-sm" data-act="rotate" data-id="' + esc(m.id) + '">' + esc(t('rotate')) + '</button>' +
@@ -4581,7 +4752,7 @@ async function loadAdmin() {
           '</div>' +
           '<div class="row-2">' +
             '<div class="field"><label>' + esc(t('quotaPctLbl')) + '</label><input data-f="quotaPct" class="mono" type="number" min="1" max="100" step="0.5" placeholder="' + esc(lang === 'zh' ? '留空 = 自动均分剩余份额' : 'Blank = auto-equal split') + '" value="' + (m.quota_pct ?? '') + '" /></div>' +
-            '<div class="field"><label>' + esc(t('color')) + '</label><input data-f="color" type="color" value="' + esc(m.color || '#f54e00') + '" style="height:36px;padding:3px" /></div>' +
+            '<div class="field"><label>' + esc(t('color')) + '</label><input data-f="color" type="color" value="' + esc(m.color || '#f54e00') + '" style="height:34px;padding:3px" /></div>' +
           '</div>' +
           '<div class="field"><label>' + esc(t('emailLbl')) + '</label><input data-f="email" class="mono" autocomplete="off" placeholder="' + esc(editEmailPh) + '" value="" /></div>' +
           '<div style="display:flex;gap:6px;align-items:center">' +
@@ -4667,7 +4838,7 @@ async function loadAdmin() {
     intEl.innerHTML = intEvents.slice(0, 15).map((ev) =>
       '<div class="log-row"><div><span class="ntag ' + (ev.severity === 'high' ? 'ntag-over' : 'ntag-warn') + '" title="' + esc(ev.kind) + '">' + esc(intKindLabel(ev.kind)) + '</span> ' + esc(ev.summary) +
       '<div style="font-size:11px;color:var(--muted);margin-top:3px" class="mono">' + esc(new Date(ev.detected_at).toLocaleString()) + '</div></div>' +
-      '<button class="btn btn-sm btn-danger" data-del-int="' + esc(ev.id) + '">✕</button></div>'
+      '<button class="btn btn-sm btn-danger" style="width:27px;padding:0" data-del-int="' + esc(ev.id) + '" aria-label="Delete">✕</button></div>'
     ).join('');
   }
 
@@ -4785,12 +4956,12 @@ function renderPricingEditor() {
         '</div>'
       : '';
     return '<div class="pricing-item" style="flex-direction:column;align-items:stretch">' +
-      '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
-        '<div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
-          '<strong style="font-weight:500">' + esc(r.label) + '</strong> ' +
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:4px 8px;flex-wrap:wrap">' +
+        '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;flex:1 1 200px;line-height:1.35">' +
+          '<strong style="font-weight:500;word-break:break-word">' + esc(r.label) + '</strong>' +
           '<span class="ntag ' + badgeCls + '">' + esc(badgeTxt) + '</span>' +
         '</div>' +
-        '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0">' +
+        '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;margin-left:auto">' +
           '<span class="mono" style="color:var(--body)">' + esc(fmtRateShort(r)) + '</span>' +
           '<button type="button" class="btn btn-sm" data-pact="edit" data-pid="' + esc(r.id) + '">' + esc(isEditing ? t('cancel') : (lang === 'zh' ? '改价' : 'Edit')) + '</button>' +
           (r.isCustom ? '<button type="button" class="btn btn-sm btn-danger" data-pact="reset" data-pid="' + esc(r.id) + '">' + (lang === 'zh' ? '恢复' : 'Reset') + '</button>' : '') +
@@ -5135,7 +5306,7 @@ function openCustomSelect(sel, btn) {
   const rect = btn.getBoundingClientRect();
   const minW = Math.max(Math.round(rect.width), isCompact ? 112 : 168);
   menu.style.minWidth = minW + 'px';
-  menu.style.maxWidth = Math.max(minW, Math.min(360, window.innerWidth - 16)) + 'px';
+  menu.style.maxWidth = Math.max(minW, Math.min(440, window.innerWidth - 16)) + 'px';
   const mRect = menu.getBoundingClientRect();
   const spaceBelow = window.innerHeight - rect.bottom - 10;
   const spaceAbove = rect.top - 10;

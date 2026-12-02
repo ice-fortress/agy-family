@@ -19,7 +19,7 @@ Google One（AI Pro / AI Ultra）家庭组（最多 6 人：1 位家庭组管理
 
 `agy-family` 用一套**纯开源、零隐私、30 秒上手**的方案解决这个问题：
 1. **单一纯命令行 CLI（`agy-family`）通吃桌面 IDE 与 CLI**：家庭成员在 Windows / macOS / Linux 粘贴管理员发来的一行命令即可完成接入，自动在后台同步本机 **Antigravity 桌面版 IDE + `agy` CLI** 的用量与配额，并全局注册零 Token 的 `/family` 指令，无需任何额外 IDE 扩展插件。
-2. **严格隐私边界 + 实时 WAL 捕获（成员随时肉眼可查）**：客户端以只读模式解析本机 `conversations/*.db` 与实时 `.db-wal` 事务帧中的**数值统计字段**（小时时间桶、模型名、Token 计数、估算等值 API 美元），**绝不读取或上传任何 Prompt、回复正文、文件路径或账号凭据**；随时可通过 `agy-family audit` 或 `/family audit` **一键查看最近上报原始 JSON**。
+2. **严格隐私边界 + 实时 WAL 捕获（成员随时肉眼可查）**：客户端以只读模式解析本机 `conversations/*.db` 与实时 `.db-wal` 事务帧中的**数值统计字段**（小时时间桶、模型名、Token 计数、估算等值 API 美元），**绝不上传任何 Prompt、回复正文、文件路径或 Google 凭据**。为同步你本人的 5h/周订阅额度，客户端会在本机只读读取 Antigravity 桌面版的 Google 登录凭证（系统钥匙串 / Windows 凭据管理器，或 `~/.gemini` 兜底 Token 文件），并用 Antigravity 内置的安装版 OAuth client secret 刷新 access token 后调用 Cloud Code 额度接口——**Token 与 client secret 全程只留在本机，只有额度百分比会上传**；随时可通过 `agy-family audit` 或 `/family audit` **一键查看最近上报原始 JSON**。
 3. **百分比优先的 Google 家庭组透明看板 + `/family` 零 Token 指令 + CSV 导出**：内置 **6 人上限（1 位家庭组管理员 + 最多 5 位家庭成员）**与月度账单重置周期；以**组内使用占比（`%`）与分配配额比例（`%`，留空自动均分，也支持自定义比例或 AI Pro `1,000` / AI Ultra `25,000` 共享总池比例追踪）**为核心，折算参考金额（`$`）与可选月费分摊仅作次要展示；支持在 IDE 与 `agy` CLI 对话框直接输入 `/family`（0 Token）、展开多窗口占比与缓存命中效率、一键导出 UTF-8 CSV 报表，以及飞书 / 钉钉 / 企微 / Telegram / Discord 群通知。
 4. **共享 AI Credits 总池对账（防篡改与离线巡检）**：家庭组管理员可在后台登记共享 AI Credits 余额并查看历史水位/审计流水，系统自动比对「共享池实际减少」与「家庭组同窗口上报消耗」，出现大额**未归因消耗（Unattributed）**立刻标红并列出期间离线或假在线 0 上报成员。
 5. **超省配额的双部署支持（零成本或自建）**：客户端默认**增量脏桶同步（Delta Sync）** + 服务端 **D1 `batch()` / SQLite 事务批量写入** + Worker isolate 建表缓存，将 Cloudflare D1 写入量压缩 **98%+**，轻松长驻 **Cloudflare Workers + D1 永久免费层** 或 **Docker 一键自部署**。
@@ -51,7 +51,7 @@ npm i -g agy-family
   ```sh
   agy-family deploy --self --member "你的名字" --email "主号@gmail.com" --daemon
   ```
-- **⚡ 绑定主号实时订阅额度**（内置 `statusLine` 官方被动采集钩子，零外部工具依赖、零 Google 凭据、自动透明串联保留你原有的终端状态栏）：
+- **⚡ 绑定主号实时订阅额度**（内置 `statusLine` 官方被动采集钩子，零外部工具依赖、自动透明串联保留你原有的终端状态栏；成员即使只用桌面 IDE、从不登录 `agy` CLI，也能从系统钥匙串读取本机 Google 凭证刷新并上传自己的 5h/周额度）：
   ```sh
   agy-family master bind --daemon     # 绑定主号并自动捕获同步 5h / 周订阅余量
   ```
@@ -157,7 +157,7 @@ curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/i
 | 问题 | `agy-family` 的做法 |
 | :--- | :--- |
 | 会读取我的代码、聊天记录或文件路径吗？ | **绝不**。仅以 `readOnly` 读取 `steps` 表中 `step_type = 15` 的数值元数据（时间、模型枚举、Token 计数），按小时桶聚合后丢弃全部会话 ID。 |
-| 会碰我的 Google 账号或 OAuth Token 吗？ | **绝不**。客户端全程零 Google 登录、零钥匙串读取、零代理劫持。 |
+| 会碰我的 Google 账号或 OAuth Token 吗？ | **只在本机读、绝不上传、绝不登录新账号**。仅为同步你本人的 5h/周订阅额度，客户端会只读读取 Antigravity 已有的 Google 登录凭证（系统钥匙串 / Windows 凭据管理器，或 `~/.gemini` 兜底 Token 文件），用 Antigravity 内置的安装版 client secret 刷新 access token 后调用官方 Cloud Code 额度接口。客户端从不发起 Google 登录、不改你的凭证、不劫持代理；Token 与 client secret 全程只留在本机，上报里只有额度百分比。切到非家庭组账号时自动免计。 |
 | 怎么确认没有偷偷上传别的东西？ | 100% MIT 开源，CLI 内置 `agy-family audit` / `/family audit` 功能，发出前也可用 `--dry-run` 逐字节审查。 |
 | 成员如果切到自己的非家庭组账号，会被算进家庭组吗？ | **支持 SHA-256 邮箱指纹绑定 + 切其他号自动免计**。管理员添加/编辑成员时可选填其家庭组 Google 邮箱（服务端仅存 `SHA-256` 指纹与管理员自用脱敏提示，公开看板绝不暴露邮箱）；客户端只读比对当前活跃账号 `SHA-256`，切其他号期间产生的增量自动写入本地排除偏移量并跳过上报（显示 `非家庭组号 · 免计`），切回家庭组号后精准续算。 |
 | 客户端数据能防止恶意篡改或停用同步偷跑吗？ | **四重防线**：① 服务端强制用可信单价重算 `$`；② **高水位单调锁（`MAX()`）**确保已上报用量永不允许被改小/回退，尝试回退立刻记入防篡改审计并群告警；③ **零隐私本地里程表**监测本机对话库异常删库；④ **定时离线巡检（6h Cron）+ 共享 AI Credits 总池对账**，出现未归因掉血时同时列出「期间离线」与「假在线 0 上报」成员。 |

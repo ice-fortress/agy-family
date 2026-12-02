@@ -7,6 +7,7 @@ import test from 'node:test';
 import {
   aggregateHourlyBuckets,
   agyCliSettingsPath,
+  ANTIGRAVITY_OAUTH_CLIENT_SECRET,
   buildSyncPayload,
   mapCloudCodeQuotaSummary,
   pushSyncPayload,
@@ -34,7 +35,9 @@ import {
   normalizeModelName,
   parseStepUsageMetadata,
   probeLiveQuotaViaAgyCli,
+  readAntigravitySystemCredentialSecret,
   readLocalActiveEmailHint,
+  readLocalAntigravityCredential,
   resolveModelEnum,
   shouldAutoProbeQuota,
   uninstallStatusLineTap,
@@ -1027,6 +1030,99 @@ test('personal Cloud Code quota maps Cockpit summary buckets and uploads them on
     assert.equal(pushed[0].body.subscriptionQuota.buckets['3p-5h'].remainingFraction, 0.15);
     assert.equal(JSON.stringify(pushed[0].body).includes(accessToken), false);
     assert.equal(JSON.stringify(pushed[0].body).includes(clientSecret), false);
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('Desktop-IDE-only members refresh quota from the OS keychain using the embedded Antigravity client secret (no agy CLI, no token file)', async () => {
+  const fakeHome = join(tmpdir(), `agy-family-keyring-${Date.now()}`);
+  mkdirSync(join(fakeHome, '.gemini'), { recursive: true });
+  const email = 'ide.only@gmail.com';
+  const emailHash = hashEmailSha256(email);
+  const now = Date.UTC(2026, 11, 2, 9, 0, 0);
+  const refreshToken = '1//keychain-refresh-token';
+
+  // The desktop client stores its Google credential in the OS keychain as a (base64) JSON payload.
+  const keychainJson = JSON.stringify({
+    token: {
+      access_token: 'stale-access',
+      refresh_token: refreshToken,
+      token_type: 'Bearer',
+      expiry: new Date(now - 120_000).toISOString(),
+    },
+    auth_method: 'consumer',
+    id_token_email: email,
+  });
+  const keychainSecret = `go-keyring-base64:${Buffer.from(keychainJson, 'utf8').toString('base64')}`;
+
+  try {
+    // 1. Reads the raw secret straight from the macOS keychain (`security find-generic-password`).
+    const secCalls = [];
+    const secret = readAntigravitySystemCredentialSecret({
+      platform: 'darwin',
+      execFileSyncFn: (bin, args) => {
+        secCalls.push({ bin, args });
+        return keychainSecret;
+      },
+    });
+    assert.equal(secret, keychainSecret);
+    assert.equal(secCalls[0].bin, '/usr/bin/security');
+    assert.deepEqual(secCalls[0].args, ['find-generic-password', '-s', 'gemini', '-a', 'antigravity', '-w']);
+
+    // 2. With NO token file present, the credential still resolves from the keychain.
+    const cred = readLocalAntigravityCredential({
+      home: fakeHome,
+      platform: 'darwin',
+      execFileSyncFn: () => keychainSecret,
+    });
+    assert.equal(cred.refreshToken, refreshToken);
+    assert.equal(cred.emailHash, emailHash);
+
+    // 3. The access token is stale and the keychain credential carries no client secret, yet the embedded
+    //    Antigravity installed-app secret lets us refresh and fetch quota — no agy CLI involved.
+    const calls = [];
+    const fetchFn = async (url, opts) => {
+      calls.push({ url: String(url), body: opts.body, headers: opts.headers });
+      if (String(url).includes('oauth2.googleapis.com/token')) {
+        return new Response(JSON.stringify({ access_token: 'fresh-access', expires_in: 3600 }), { status: 200 });
+      }
+      if (String(url).endsWith('v1internal:loadCodeAssist')) {
+        return new Response(
+          JSON.stringify({ cloudaicompanionProject: 'proj-1', paidTier: { id: 'GOOGLE_ONE_PRO' }, currentTier: { id: 'FREE', usesGcpTos: false } }),
+          { status: 200 },
+        );
+      }
+      if (String(url).endsWith('v1internal:fetchAvailableModels')) {
+        return new Response(JSON.stringify({ models: {} }), { status: 200 });
+      }
+      if (String(url).endsWith('v1internal:retrieveUserQuotaSummary')) {
+        return new Response(
+          JSON.stringify({ groups: [{ buckets: [{ bucketId: 'gemini-5h', remainingFraction: 0.5, resetTime: '2026-12-02T14:00:00Z' }] }] }),
+          { status: 200 },
+        );
+      }
+      return new Response('nope', { status: 404 });
+    };
+
+    const synced = await syncPersonalAccountQuota({
+      home: fakeHome,
+      expectedEmailHash: emailHash,
+      now,
+      force: true,
+      fetchFn,
+      env: {},
+      platform: 'linux',
+      arch: 'x64',
+      credential: cred,
+    });
+    assert.equal(synced.captured, true);
+    assert.equal(synced.quota.planTier, 'Google AI Pro');
+
+    const refreshCall = calls.find((c) => c.url.includes('oauth2.googleapis.com/token'));
+    assert.ok(refreshCall, 'expected an OAuth refresh call');
+    assert.equal(refreshCall.body.get('refresh_token'), refreshToken);
+    assert.equal(refreshCall.body.get('client_secret'), ANTIGRAVITY_OAUTH_CLIENT_SECRET);
   } finally {
     rmSync(fakeHome, { recursive: true, force: true });
   }

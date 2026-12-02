@@ -2,6 +2,16 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.15] - 2026-12-02
+
+### Added
+- **Desktop-IDE-only subscription quota via OS keychain (`packages/core/src/cloud-quota.mjs`)**: Members who only ever use the Antigravity Desktop IDE — and never sign into the `agy` CLI — can now refresh and upload their own 5h/weekly subscription quota. The client reads Antigravity's existing Google credential directly from the OS keychain (`security` on macOS, `secret-tool` on Linux, Windows Credential Manager `gemini:antigravity` via PowerShell `CredReadW`), falling back to the `~/.gemini` token file when present. `readLocalAntigravityCredential` now returns `{ platform, env, readKeyring }`-aware results, and a new exported `readAntigravitySystemCredentialSecret` reads the raw secret.
+- **Embedded installed-app OAuth client secret for token refresh**: `resolveOauthClient` now falls back to `ANTIGRAVITY_OAUTH_CLIENT_SECRET` (Antigravity's bundled desktop client secret, overridable via `AGY_OAUTH_CLIENT_SECRET`) so an expired access token can be refreshed on-device without the `agy` CLI being active. Tokens and the client secret never leave the machine — only quota percentages are uploaded.
+
+### Changed
+- `syncPersonalAccountQuota` reports `no-local-login` (was `no-cli-login`) when no on-device credential is found, reflecting that the keychain is now consulted too.
+- README privacy sections (EN + 简体中文) updated to document on-device credential reading and the embedded refresh secret.
+
 ## [0.2.1] - 2026-11-29
 
 ### Added

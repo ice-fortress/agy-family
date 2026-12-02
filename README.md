@@ -18,8 +18,8 @@ Google One (AI Pro / AI Ultra) family groups (1 family manager + up to 5 family 
 - Most members use the **Desktop IDE** and will never hand over Google credentials, OAuth tokens, code, or chat transcripts.
 
 `agy-family` solves this with an open-source, self-hosted, zero-privacy-leak architecture:
-1. **Desktop IDE Extension (`.vsix`) First + Lightweight CLI**: Members install the bilingual (`zh` / `en`) extension in Antigravity IDE (or VS Code), paste a one-line `agyfam://join?...` invite code (which also auto-carries optional board view keys), and are live in 30 seconds — **zero Node setup, zero terminal commands, zero Google OAuth**.
-2. **Auditable Privacy Guarantee + Live SQLite WAL Scanning**: Clients scan local `conversations/*.db` **plus active `.db-wal` transaction frames** strictly read-only, extracting **only numeric step metadata** (hour bucket, source, model, token counts, reference USD estimate). **Prompts, replies, file paths, session IDs, and Google credentials never leave the device.** Members can inspect the exact raw JSON payload anytime inside the IDE or via `agy-family audit`.
+1. **Single Zero-Dependency CLI (`agy-family`) Covering Both Desktop IDE & CLI**: Members paste a single `npm i -g agy-family && agy-family join "agyfam://join?..." --daemon` command on Windows, macOS, or Linux — automatically syncing both **Antigravity Desktop IDE** and **`agy` CLI** usage in the background and registering the zero-token `/family` slash command everywhere.
+2. **Auditable Privacy Guarantee + Live SQLite WAL Scanning**: Clients scan local `conversations/*.db` **plus active `.db-wal` transaction frames** strictly read-only, extracting **only numeric step metadata** (hour bucket, source, model, token counts, reference USD estimate). **Prompts, replies, file paths, session IDs, and Google credentials never leave the device.** Members can inspect the exact raw JSON payload anytime via `agy-family audit` or `/family audit`.
 3. **Percentage-First Fair-Use Board + `/family` Zero-Token Command + CSV Settlement**: Evaluates members primarily by **usage percentage (`%`) vs. allocated family quota share (`%`)** (auto-equal split by default, or custom per-member `%`, plus optional monthly AI Pro `1,000` / AI Ultra `25,000` Credits pool progress), with API-equivalent USD (`$`) shown quietly as secondary reference; includes a zero-token `/family` slash command in both Antigravity IDE & `agy` CLI, expandable 7-day trends & cache hit efficiency, 1-click UTF-8 CSV export, and deduped Webhook alerts (Feishu, DingTalk, WeCom, Telegram, Discord, or Generic JSON).
 4. **Anti-Tamper Guardrails, Optional SHA-256 Family Email Binding & Shared AI Credits Reconciliation**: Optionally bind each member's Google Family email (**stored only as SHA-256 hash** — plaintext emails never leave the client or appear on `/api/board`) so switching to a personal/work Google account automatically excludes non-family deltas (`非家庭组号 · 免计`); enforces a server-side **monotonic high-water mark (`MAX()`)**, tracks zero-PII local odometers (`dbFiles`, `allTimeSteps`, `allTimeTokens`), runs a **6-hour Cron offline check**, and flags **Unattributed Shared Credits Drops** alongside **offline**, **non-family paused**, and **Ghost Online** members.
 5. **Free-Tier-Friendly Dual Self-Hosting**: Clients perform **delta-bucket sync** (`--full` optional), paired with **Cloudflare D1 `batch()` / SQLite transactional writes** and per-isolate schema caching — cutting Cloudflare D1 writes by **98%+** while running identically on **Cloudflare Workers + D1** or **Docker Compose (Node 22 + built-in SQLite)**.
@@ -34,8 +34,7 @@ packages/
 ├── server-core/   # Shared Web-Standard Fetch API server + dark/light zh/en Dashboard UI + Admin Console + Webhooks
 ├── worker/        # Cloudflare Workers + D1 adapter (free-tier serverless deployment)
 ├── server-node/   # Zero-dep Node.js >=22.13 built-in node:sqlite server for Docker & self-hosting
-├── extension/     # Cross-platform Antigravity IDE / VS Code extension (bundled WASM sql.js -> .vsix)
-└── cli/           # Lightweight zero-dep CLI (join, sync --dry-run, audit, status, leave, serve)
+└── cli/           # Lightweight zero-dep CLI (join, sync --dry-run, audit, status, leave, serve, deploy)
 ```
 
 ---
@@ -122,9 +121,9 @@ AGY_FAMILY_ADMIN_KEY=my-secret npm run serve
 
 ---
 
-## 2. Member Onboarding (1 Line — Works in Both IDE & CLI)
+## 3. Member Onboarding (1 Line — Works for Both IDE & CLI)
 
-### Option 1: Unified CLI + Native `/family` Slash Command (Recommended)
+### Unified CLI + Native `/family` Slash Command
 
 Install via npm (macOS / Linux / Windows, Node.js ≥ 22.13):
 
@@ -145,21 +144,13 @@ This installs the zero-dependency `agy-family` CLI, enables a background OS hear
 - `/family audit` — inspect the exact last transmitted JSON payload
 - Run `agy-family uninstall` anytime to cleanly remove hooks, skill, daemon, and credentials.
 
-### Option 2: Optional `.vsix` Desktop IDE Extension (No Node.js required)
-1. Download the latest `agy-family-*.vsix` from [GitHub Releases](https://github.com/xy-tuoren/agy-family/releases/latest) and drag it into Extensions.
-2. Click the manager's IDE extension link or click **`Join agy-family`** in the status bar and paste your `agyfam://join?d=...` invite code. Shares the same local anonymous `deviceId` as the CLI so running both never double-counts.
-
 ---
 
-## Development & Packaging
+## Development
 
 ```sh
-# Run unit + integration + D1 adapter + WASM sql.js tests
+# Run unit + integration + D1 adapter tests
 npm test
-
-# Build & package the cross-platform IDE extension (.vsix)
-cd packages/extension && npm install && cd ../..
-npm run package:vsix
 ```
 
 ## License

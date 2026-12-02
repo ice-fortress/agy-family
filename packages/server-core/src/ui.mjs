@@ -2182,7 +2182,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.13 · 点击查看更新方式">v0.6.13</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.14 · 点击查看更新方式">v0.6.14</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2378,7 +2378,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono" id="footerVersion">agy-family v0.6.13 · MIT</span>
+    <span class="mono" id="footerVersion">agy-family v0.6.14 · MIT</span>
   </footer>
 </main>
 
@@ -2411,7 +2411,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.13</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.14</div>
       </div>
     </aside>
 
@@ -2552,7 +2552,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
             </div>
             <div class="field">
               <label data-i18n="syncIntervalHintLbl">同步说明</label>
-              <div id="syncIntervalHint" style="font-size:12px;color:var(--body);line-height:1.5;padding-top:6px" data-i18n="syncIntervalHint">CLI 后台、IDE 扩展和 Stop hook 共用。用量和订阅额度同一次上传。还没同步到这个值时用 180 秒。</div>
+              <div id="syncIntervalHint" style="font-size:12px;color:var(--body);line-height:1.5;padding-top:6px" data-i18n="syncIntervalHint">CLI 后台和 Stop hook 共用。用量和订阅额度同一次上传。还没同步到这个值时用 180 秒。</div>
             </div>
           </div>
           <div class="field">
@@ -2740,7 +2740,7 @@ const I18N = {
     resetDay: '月度重置日', warnPct: '份额预警比例 (%)', offlineHrs: '离线判定 (h)',
     syncIntervalLbl: '组员同步间隔（秒）',
     syncIntervalHintLbl: '同步说明',
-    syncIntervalHint: 'CLI 后台、IDE 扩展和 Stop hook 共用。用量和订阅额度同一次上传。还没同步到这个值时用 180 秒。',
+    syncIntervalHint: 'CLI 后台和 Stop hook 共用。用量和订阅额度同一次上传。还没同步到这个值时用 180 秒。',
     tzLbl: '统计时区',
     viewKeyLbl: '家庭组查看密码（留空则公开，新邀请码自动携带）',
     notifySubhead: '群通知（Webhook）', webhookTypeLbl: '平台',
@@ -2784,7 +2784,7 @@ const I18N = {
     resetDay: 'Billing reset day', warnPct: 'Share warn %', offlineHrs: 'Offline hours',
     syncIntervalLbl: 'Member sync interval (seconds)',
     syncIntervalHintLbl: 'Sync interval',
-    syncIntervalHint: 'CLI daemon, IDE extension, and Stop hook share this. Usage and subscription quota upload together. 180s until a member has synced.',
+    syncIntervalHint: 'CLI daemon and Stop hook share this. Usage and subscription quota upload together. 180s until a member has synced.',
     tzLbl: 'Timezone',
     viewKeyLbl: 'Family group view key (optional; auto-carried in new invites)',
     notifySubhead: 'Group notifications (Webhook)', webhookTypeLbl: 'Platform',
@@ -3024,12 +3024,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.13');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.14');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.13';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.14';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3046,7 +3046,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.13').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.14').replace(/^v/i, '').trim();
   const upgradeCmd = 'npm i -g agy-family@latest && agy-family hook on && agy-family sync';
   if (lang === 'zh') {
     el.innerHTML =
@@ -3060,7 +3060,6 @@ function renderGuideBody() {
           '<div class="code-block mono" style="flex:1;margin:0">' + esc(upgradeCmd) + '</div>' +
           '<button type="button" class="btn btn-sm" id="copyUpgradeCmdBtn">复制</button>' +
         '</div>' +
-        '<div style="color:var(--muted);font-size:11.5px;margin-top:6px">桌面 IDE 扩展（<code>.vsix</code>）可在 <a href="https://github.com/xy-tuoren/agy-family/releases/latest" target="_blank" rel="noopener noreferrer" style="color:var(--primary)">GitHub Releases</a> 下载最新版本覆盖安装。</div>' +
       '</div>' +
       '<div class="guide-card"><strong>统一 CLI 一行接入（Windows / macOS / Linux · 桌面 IDE 与 agy CLI 通用）</strong>' +
       '<div style="color:var(--body);margin-top:6px;line-height:1.6">复制家庭组管理员发来的 1 行命令在终端执行（需 Node.js ≥ 22.13），即可同时托管本机 <strong>Antigravity 桌面版 IDE + agy CLI</strong>，自动开启后台增量心跳并全局注册 <code>/family</code> 零 Token 指令：</div>' +
@@ -3080,7 +3079,6 @@ function renderGuideBody() {
           '<div class="code-block mono" style="flex:1;margin:0">' + esc(upgradeCmd) + '</div>' +
           '<button type="button" class="btn btn-sm" id="copyUpgradeCmdBtn">Copy</button>' +
         '</div>' +
-        '<div style="color:var(--muted);font-size:11.5px;margin-top:6px">For the Desktop IDE extension (<code>.vsix</code>), install the latest build from <a href="https://github.com/xy-tuoren/agy-family/releases/latest" target="_blank" rel="noopener noreferrer" style="color:var(--primary)">GitHub Releases</a>.</div>' +
       '</div>' +
       '<div class="guide-card"><strong>Unified One-Line CLI Setup (Windows / macOS / Linux · Desktop IDE &amp; agy CLI)</strong>' +
       '<div style="color:var(--body);margin-top:6px;line-height:1.6">Run the 1-line command from your family manager (requires Node.js ≥ 22.13) to cover both <strong>Antigravity Desktop IDE and agy CLI</strong>, enable background delta sync, and register <code>/family</code> everywhere:</div>' +

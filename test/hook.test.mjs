@@ -20,7 +20,7 @@ import {
   uninstallBackgroundDaemon,
 } from '../packages/cli/src/hook.mjs';
 
-test('getOrCreateSharedDeviceId persists a single anonymous ID shared across CLI and IDE extension', () => {
+test('getOrCreateSharedDeviceId persists a single anonymous ID shared across CLI invocations', () => {
   const home = mkdtempSync(join(tmpdir(), 'agf-dev-'));
   try {
     const id1 = getOrCreateSharedDeviceId({ home });

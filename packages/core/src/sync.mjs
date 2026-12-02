@@ -20,8 +20,8 @@ export function deriveAnonymousDeviceId(seed) {
   return createHash('sha256').update(`agy-family-device:${input}`).digest('hex').slice(0, 16);
 }
 
-// Shared per-machine anonymous device ID (~/.config/agy-family/device-id) so running both
-// the CLI and IDE extension on the same computer stays strictly idempotent (zero double-counting).
+// Shared per-machine anonymous device ID (~/.config/agy-family/device-id) so repeated CLI
+// invocations, daemon ticks, and Stop hooks on the same computer stay strictly idempotent.
 export function getOrCreateSharedDeviceId({ home = homedir(), fallbackId = '' } = {}) {
   const filePath = join(home, '.config', 'agy-family', 'device-id');
   try {
@@ -84,7 +84,7 @@ export function diffSyncBuckets(buckets, syncedHashes = null, { fullSync = false
 export async function buildSyncPayload({
   deviceId,
   clientKind = 'cli',
-  clientVersion = '0.6.13',
+  clientVersion = '0.6.14',
   home,
   roots = null,
   sourceFilter = 'all',
@@ -180,7 +180,7 @@ export async function buildSyncPayload({
     deviceId: String(deviceId || deriveAnonymousDeviceId()).slice(0, 32),
     client: {
       kind: clientKind === 'extension' ? 'extension' : 'cli',
-      version: String(clientVersion || '0.6.13').slice(0, 24),
+      version: String(clientVersion || '0.6.14').slice(0, 24),
       ...(platformLabel ? { platform: platformLabel } : {}),
     },
     account: {

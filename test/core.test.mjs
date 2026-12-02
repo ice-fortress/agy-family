@@ -8,7 +8,6 @@ import {
   aggregateHourlyBuckets,
   agyCliSettingsPath,
   buildSyncPayload,
-  createSqlJsReader,
   mapCloudCodeQuotaSummary,
   pushSyncPayload,
   selectCloudCodeBaseUrl,
@@ -208,50 +207,7 @@ test('aggregateHourlyBuckets filters out-of-window entries and clamps negative n
   assert.equal(buckets[0].outputTokens, 1000);
 });
 
-test('createSqlJsReader parses real SQLite DBs via WASM sql.js identically to node:sqlite', async () => {
-  let initSqlJs;
-  try {
-    ({ default: initSqlJs } = await import('../packages/extension/node_modules/sql.js/dist/sql-wasm.js'));
-  } catch {
-    return; // Skip if extension dev deps are not installed yet
-  }
-  const { readFileSync } = await import('node:fs');
-  const wasmBinary = readFileSync(new URL('../packages/extension/node_modules/sql.js/dist/sql-wasm.wasm', import.meta.url));
-  const SQL = await initSqlJs({ wasmBinary });
-  const reader = createSqlJsReader(SQL);
-
-  const fakeHome = join(tmpdir(), `agy-family-wasm-${Date.now()}`);
-  const desktopDir = join(fakeHome, '.gemini', 'antigravity', 'conversations');
-  mkdirSync(desktopDir, { recursive: true });
-  const now = Date.UTC(2026, 10, 29, 10, 30, 0);
-  try {
-    const db = new DatabaseSync(join(desktopDir, 'wasm-conv.db'));
-    db.exec('CREATE TABLE steps (step_type INTEGER, status INTEGER, metadata BLOB)');
-    db.prepare('INSERT INTO steps (step_type, status, metadata) VALUES (?, ?, ?)').run(
-      15,
-      3,
-      makeStepMetadata({ tsMs: now - 300_000, modelEnum: 1535, input: 80_000, output: 10_000, cacheRead: 120_000 }),
-    );
-    db.close();
-
-    const { payload, scan } = await buildSyncPayload({
-      deviceId: 'wasm_test_dev',
-      clientKind: 'extension',
-      home: fakeHome,
-      reader,
-      now,
-    });
-    assert.equal(scan.reader, 'sql.js');
-    assert.equal(payload.buckets.length, 1);
-    assert.equal(payload.buckets[0].model, 'Gemini 4 Neon');
-    assert.equal(payload.buckets[0].inputTokens, 80_000);
-    assert.equal(payload.buckets[0].outputTokens, 10_000);
-  } finally {
-    rmSync(fakeHome, { recursive: true, force: true });
-  }
-});
-
-test('SQLite WAL mode: live uncheckpointed WAL frames invalidate scan cache and are read by both node:sqlite and WASM sql.js', async () => {
+test('SQLite WAL mode: live uncheckpointed WAL frames invalidate scan cache and are read by node:sqlite', async () => {
   const fakeHome = join(tmpdir(), `agy-family-wal-${Date.now()}`);
   const desktopDir = join(fakeHome, '.gemini', 'antigravity', 'conversations');
   mkdirSync(desktopDir, { recursive: true });
@@ -285,31 +241,6 @@ test('SQLite WAL mode: live uncheckpointed WAL frames invalidate scan cache and 
     assert.equal(second.scan.scannedDbs, 1);
     assert.equal(second.payload.buckets[0].steps, 2);
     assert.equal(second.payload.buckets[0].inputTokens, 150_000);
-
-    // Scan 3 via WASM sql.js (pure-JS WAL frame merger) MUST ALSO see the live uncheckpointed 2nd step!
-    let initSqlJs;
-    try {
-      ({ default: initSqlJs } = await import('../packages/extension/node_modules/sql.js/dist/sql-wasm.js'));
-    } catch {
-      return;
-    }
-    const { readFileSync } = await import('node:fs');
-    const wasmBinary = readFileSync(new URL('../packages/extension/node_modules/sql.js/dist/sql-wasm.wasm', import.meta.url));
-    const SQL = await initSqlJs({ wasmBinary });
-    const wasmReader = createSqlJsReader(SQL);
-
-    const third = await buildSyncPayload({
-      deviceId: 'wal_dev',
-      clientKind: 'extension',
-      home: fakeHome,
-      reader: wasmReader,
-      now,
-    });
-    assert.equal(third.scan.reader, 'sql.js');
-    assert.equal(third.payload.buckets.length, 1);
-    assert.equal(third.payload.buckets[0].steps, 2);
-    assert.equal(third.payload.buckets[0].inputTokens, 150_000);
-    assert.equal(third.payload.buckets[0].outputTokens, 15_000);
   } finally {
     try {
       writerDb.close();

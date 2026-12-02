@@ -5,6 +5,4 @@ data/
 *.db
 *.db-shm
 *.db-wal
-*.vsix
-packages/extension/dist/
 packages/worker/.wrangler/

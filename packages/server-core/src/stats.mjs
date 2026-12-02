@@ -1880,8 +1880,8 @@ export async function checkOfflineMembersAndAlert(
       kind: 'member.offline',
       title: `[${settings.boardTitle}] 成员采集端离线提醒`,
       message: m.last_seen_at
-        ? `${m.name} 已连续 ${offlineHours} 小时未同步用量（超过约定阈值 ${thresholdHours}h），请确认插件/CLI 是否正常运行。`
-        : `${m.name} 加入已满 ${offlineHours} 小时但尚未完成首次同步，请确认插件是否已粘贴邀请码。`,
+        ? `${m.name} 已连续 ${offlineHours} 小时未同步用量（超过约定阈值 ${thresholdHours}h），请确认 agy-family 同步服务是否正常运行。`
+        : `${m.name} 加入已满 ${offlineHours} 小时但尚未完成首次同步，请确认是否已执行 agy-family join 加入家庭组。`,
       settings,
       payload: { memberId: m.id, memberName: m.name, offlineHours, thresholdHours },
       now,

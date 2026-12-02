@@ -15,11 +15,6 @@ jobs:
           node-version: 22
       - name: Run unit & integration tests
         run: npm test
-      - name: Build Antigravity IDE extension bundle
-        working-directory: packages/extension
-        run: npm ci && npm run build
-      - name: Re-run tests including WASM sql.js reader
-        run: npm test
 
   windows-smoke:
     runs-on: windows-latest

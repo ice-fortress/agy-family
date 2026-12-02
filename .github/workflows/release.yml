@@ -1,4 +1,4 @@
-name: Release VSIX
+name: Release
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
   id-token: write
 
 jobs:
-  release-vsix:
+  release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,62 +19,26 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install extension dependencies
-        working-directory: packages/extension
-        run: npm ci
+      - name: Run full test suite
+        run: npm test
 
-      - name: Build & verify tests (including WAL + WASM sql.js)
-        run: |
-          npm run build:extension
-          npm test
-
-      - name: Package cross-platform .vsix
-        run: |
-          VER=$(node -p "require('./packages/extension/package.json').version")
-          npm --prefix packages/extension run build
-          (cd packages/extension && npx --yes @vscode/vsce package --no-dependencies -o "../../agy-family-${VER}.vsix")
-          ls -lh "agy-family-${VER}.vsix"
-          echo "VSIX_FILE=agy-family-${VER}.vsix" >> "$GITHUB_ENV"
-          echo "PKG_VER=${VER}" >> "$GITHUB_ENV"
-
-      - name: Create or update GitHub Release with .vsix
+      - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          VER=$(node -p "require('./package.json').version")
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
             TAG="$GITHUB_REF_NAME"
           else
-            TAG="v${PKG_VER}"
+            TAG="v${VER}"
           fi
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$VSIX_FILE" --clobber
-          else
-            gh release create "$TAG" "$VSIX_FILE" \
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
               --title "agy-family ${TAG}" \
               --generate-notes
           fi
 
-      - name: Publish to Open VSX Registry (Antigravity / Cursor / VSCodium, optional)
-        env:
-          OVSX_PAT: ${{ secrets.OVSX_PAT }}
-        run: |
-          if [ -n "$OVSX_PAT" ]; then
-            npx --yes ovsx publish "$VSIX_FILE" -p "$OVSX_PAT"
-          else
-            echo "OVSX_PAT secret not set; skipping Open VSX publish."
-          fi
-
-      - name: Publish to VS Code Marketplace (optional)
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: |
-          if [ -n "$VSCE_PAT" ]; then
-            npx --yes @vscode/vsce publish --packagePath "$VSIX_FILE" -p "$VSCE_PAT"
-          else
-            echo "VSCE_PAT secret not set; skipping VS Code Marketplace publish."
-          fi
-
-      - name: Publish CLI package to npm (optional, supports OIDC Trusted Publishing or NPM_TOKEN)
+      - name: Publish CLI package to npm (supports OIDC Trusted Publishing or NPM_TOKEN)
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_OIDC_PUBLISH: ${{ vars.NPM_OIDC_PUBLISH }}

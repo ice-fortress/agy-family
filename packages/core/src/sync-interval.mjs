@@ -1,6 +1,6 @@
 // Local copy of the board's sync interval.
-// The family manager sets one interval. CLI daemon, the IDE extension timer, and the
-// Stop hook all read this file. A local editor setting or CLI flag never wins.
+// The family manager sets one interval. The CLI daemon and the Stop hook both
+// read this file. A local CLI flag never overrides the board interval.
 // Until a sync response has been saved (offline, or not synced yet), the interval is 180s.
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';

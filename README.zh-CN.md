@@ -49,11 +49,11 @@ npm i -g agy-family
 
 - **🏠 管理员免费部署家庭组看板**（Cloudflare Workers + D1 永久免费层，自动创建 D1、跑迁移、默认开启 `cli-only` 隐私保护、生成 Admin Key、同步 `models.dev` 三级定价，加 `--self` 顺便把自己加为主号成员）：
   ```sh
-  agy-family deploy --self --member "你的名字" --email "主号@gmail.com" --daemon
+  agy-family deploy --self --member "你的名字" --email "主号@gmail.com"
   ```
 - **⚡ 绑定主号实时订阅额度**（内置 `statusLine` 官方被动采集钩子，零外部工具依赖、自动透明串联保留你原有的终端状态栏；成员即使只用桌面 IDE、从不登录 `agy` CLI，也能从系统钥匙串读取本机 Google 凭证刷新并上传自己的 5h/周额度）：
   ```sh
-  agy-family master bind --daemon     # 绑定主号并自动捕获同步 5h / 周订阅余量
+  agy-family master bind     # 绑定主号并自动捕获同步 5h / 周订阅余量
   ```
 - **🔐 零密码打开网页看板**（一次性 60s 票据换取 7 天 `HttpOnly` 会话，主号电脑自动免密解锁「家庭组管理」后台）：
   ```sh
@@ -71,8 +71,8 @@ npm i -g agy-family
   ```
 - **👥 家庭成员加入 & 查看面板**（桌面 IDE 和 `agy` CLI 通用）：
   ```sh
-  agy-family join "agyfam://join?d=..." --daemon   # 加入家庭组并开启后台同步
-  agy-family open                                  # 零密码打开网页看板
+  agy-family join "agyfam://join?d=..."   # 加入家庭组并开启对话级自动同步
+  agy-family open                         # 零密码打开网页看板
   ```
 - **🖥️ 本地 / VPS 自托管部署**（零依赖内置 SQLite）：
   ```sh
@@ -133,7 +133,7 @@ AGY_FAMILY_ADMIN_KEY=my-secret npm run serve
 
 ```sh
 npm i -g agy-family
-agy-family join "agyfam://join?d=..." --daemon
+agy-family join "agyfam://join?d=..."
 ```
 
 或者在 macOS / Linux 上直接跑一行安装脚本（无需 `git clone`）：
@@ -142,7 +142,7 @@ agy-family join "agyfam://join?d=..." --daemon
 curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/install.sh | bash -s -- "agyfam://join?d=..."
 ```
 
-这 1 行会自动完成：**安装轻量全局命令 `agy-family` → 绑定邀请码 → 在 Antigravity IDE 与 `agy` CLI 全局注册 `/family` 指令与 `Stop` 自动同步 Hook → 开启系统后台定时心跳**。
+这 1 行会自动完成：**安装轻量全局命令 `agy-family` → 绑定邀请码 → 在 Antigravity IDE 与 `agy` CLI 全局注册 `/family` 指令与 `Stop` 自动同步 Hook（每轮对话结束自动增量同步）**。
 
 **装好后，无论在 Antigravity IDE 对话框还是 `agy` CLI 终端里都可以随时使用：**
 - `/family` 或 `/family 7d` / `/family cycle` — **0 Token 消耗、毫秒级直接查看**家庭组实时用量榜与个人额度进度；

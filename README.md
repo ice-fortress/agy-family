@@ -18,7 +18,7 @@ Google One (AI Pro / AI Ultra) family groups (1 family manager + up to 5 family 
 - Most members use the **Desktop IDE** and will never hand over Google credentials, OAuth tokens, code, or chat transcripts.
 
 `agy-family` solves this with an open-source, self-hosted, zero-privacy-leak architecture:
-1. **Single Zero-Dependency CLI (`agy-family`) Covering Both Desktop IDE & CLI**: Members paste a single `npm i -g agy-family && agy-family join "agyfam://join?..." --daemon` command on Windows, macOS, or Linux — automatically syncing both **Antigravity Desktop IDE** and **`agy` CLI** usage in the background and registering the zero-token `/family` slash command everywhere.
+1. **Single Zero-Dependency CLI (`agy-family`) Covering Both Desktop IDE & CLI**: Members paste a single `npm i -g agy-family && agy-family join "agyfam://join?..."` command on Windows, macOS, or Linux — syncing both **Antigravity Desktop IDE** and **`agy` CLI** usage automatically after each turn (via the `Stop` hook) and registering the zero-token `/family` slash command everywhere.
 2. **Auditable Privacy Guarantee + Live SQLite WAL Scanning**: Clients scan local `conversations/*.db` **plus active `.db-wal` transaction frames** strictly read-only, extracting **only numeric step metadata** (hour bucket, source, model, token counts, reference USD estimate). **Prompts, replies, file paths, session IDs, Google credentials, and OAuth secrets never leave the device.** To sync your own 5h/weekly subscription quota, the client reads Antigravity's existing Google credential on-device (OS keychain / Windows Credential Manager, or the `~/.gemini` fallback token file) and refreshes the access token with Antigravity's bundled installed-app OAuth client secret before calling the official Cloud Code quota endpoints — **only the resulting quota percentages are uploaded; the token and client secret stay on your machine.** Members can inspect the exact raw JSON payload anytime via `agy-family audit` or `/family audit`.
 3. **Percentage-First Fair-Use Board + `/family` Zero-Token Command + CSV Settlement**: Evaluates members primarily by **usage percentage (`%`) vs. allocated family quota share (`%`)** (auto-equal split by default, or custom per-member `%`, plus optional monthly AI Pro `1,000` / AI Ultra `25,000` Credits pool progress), with API-equivalent USD (`$`) shown quietly as secondary reference; includes a zero-token `/family` slash command in both Antigravity IDE & `agy` CLI, expandable 7-day trends & cache hit efficiency, 1-click UTF-8 CSV export, and deduped Webhook alerts (Feishu, DingTalk, WeCom, Telegram, Discord, or Generic JSON).
 4. **Anti-Tamper Guardrails, Optional SHA-256 Family Email Binding & Shared AI Credits Reconciliation**: Optionally bind each member's Google Family email (**stored only as SHA-256 hash** — plaintext emails never leave the client or appear on `/api/board`) so switching to a personal/work Google account automatically excludes non-family deltas (`非家庭组号 · 免计`); enforces a server-side **monotonic high-water mark (`MAX()`)**, tracks zero-PII local odometers (`dbFiles`, `allTimeSteps`, `allTimeTokens`), runs a **6-hour Cron offline check**, and flags **Unattributed Shared Credits Drops** alongside **offline**, **non-family paused**, and **Ghost Online** members.
@@ -49,11 +49,11 @@ npm i -g agy-family
 
 - **Host your own board on Cloudflare Workers + D1 (free tier, 1 command)** — auto-provisions D1, applies migrations, enables `cli-only` private mode by default, generates `AGY_FAMILY_ADMIN_KEY`, syncs live `models.dev` 3-tier pricing, and with `--self` joins you automatically:
   ```sh
-  agy-family deploy --self --member "Owner" --email "master@gmail.com" --daemon
+  agy-family deploy --self --member "Owner" --email "master@gmail.com"
   ```
 - **Bind the Master Account for live 5h / weekly subscription quota sync** (built-in official `statusLine` passive tap — zero external tools, transparently chains any existing status line; members who only ever use the Desktop IDE and never sign into the `agy` CLI can still refresh and upload their own 5h/weekly quota straight from the OS keychain credential):
   ```sh
-  agy-family master bind --daemon
+  agy-family master bind
   ```
 - **Open the web board passwordlessly** (60s one-time ticket -> 7-day `HttpOnly` cookie; manager machines auto-unlock Admin Console):
   ```sh
@@ -71,7 +71,7 @@ npm i -g agy-family
   ```
 - **Join someone's family board & view dashboard** (works for both Antigravity Desktop IDE & `agy` CLI):
   ```sh
-  agy-family join "agyfam://join?d=..." --daemon
+  agy-family join "agyfam://join?d=..."
   agy-family open
   ```
 - **Self-host locally or on any VPS (built-in Node SQLite)**:
@@ -129,7 +129,7 @@ Install via npm (macOS / Linux / Windows, Node.js ≥ 22.13):
 
 ```sh
 npm i -g agy-family
-agy-family join "agyfam://join?d=..." --daemon
+agy-family join "agyfam://join?d=..."
 ```
 
 Or use the 1-line curl installer on macOS / Linux (no `git clone` needed):
@@ -138,11 +138,11 @@ Or use the 1-line curl installer on macOS / Linux (no `git clone` needed):
 curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/install.sh | bash -s -- "agyfam://join?d=..."
 ```
 
-This installs the zero-dependency `agy-family` CLI, enables a background OS heartbeat, and registers a global **`/family` zero-token slash command** + **`Stop` auto-sync hook** inside both **Antigravity IDE** and **`agy` CLI**:
+This installs the zero-dependency `agy-family` CLI and registers a global **`/family` zero-token slash command** + **`Stop` auto-sync hook** inside both **Antigravity IDE** and **`agy` CLI** (usage and quota sync automatically after each turn):
 - `/family` or `/family 7d` / `/family cycle` — view family leaderboard & personal cap progress inline (**0 tokens**)
 - `/family sync` — trigger immediate delta sync
 - `/family audit` — inspect the exact last transmitted JSON payload
-- Run `agy-family uninstall` anytime to cleanly remove hooks, skill, daemon, and credentials.
+- Run `agy-family uninstall` anytime to cleanly remove hooks, skill, and credentials.
 
 ---
 

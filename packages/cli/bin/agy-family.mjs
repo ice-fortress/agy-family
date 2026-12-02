@@ -54,13 +54,9 @@ import { startNodeServer } from '../../server-node/src/server.mjs';
 import {
   handlePreInvocation,
   handleStop,
-  alignInstalledDaemonInterval as alignDaemonToBoardInterval,
   inspectAntigravityIntegration,
-  inspectBackgroundDaemon,
   installAntigravityIntegration,
-  installBackgroundDaemon,
   uninstallAntigravityIntegration,
-  uninstallBackgroundDaemon,
 } from '../src/hook.mjs';
 import {
   adminApiRequest,
@@ -78,7 +74,7 @@ import {
   upsertHostEntry,
 } from '../src/host.mjs';
 
-const CLI_VERSION = '0.6.15';
+const CLI_VERSION = '0.6.16';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 const PACKAGE_ROOT = resolve(dirname(THIS_CLI_PATH), '..', '..', '..');
 
@@ -157,12 +153,12 @@ function printHelp() {
 One CLI for both joining a Google Family Group and hosting your own family group board.
 
 Overview & Quick Access:
-  agy-family ls [--offline] [--json]            List all hosted & joined family groups, active Google account, members & daemon status
+  agy-family ls [--offline] [--json]            List all hosted & joined family groups, active Google account, members & hook status
   agy-family open [group] [--joined] [--link] [--readonly] [--ttl 60]
                                                 Open a family group board in your browser passwordlessly via a one-time CLI ticket
 
 Join a Family Group (Member):
-  agy-family join <agyfam://join?...> [--no-hook] [--daemon]
+  agy-family join <agyfam://join?...> [--no-hook]
                                                 Join a Google Family Group board & enable /family in IDE + CLI
   agy-family sync [--dry-run] [--watch] [--full] [--refresh-quota] [--no-probe] [--quiet]
                                                 Sync local usage and upload personal 5h/weekly quota (Cloud Code, same calls as Cockpit Tools)
@@ -171,17 +167,16 @@ Join a Family Group (Member):
   agy-family audit                              Inspect the exact last transmitted JSON payload
   agy-family pricing [sync]                     View or sync 3-tier model pricing cache (models.dev / litellm)
   agy-family hook [on|off|status]               Manage Antigravity IDE + CLI /family command & Stop auto-sync hook
-  agy-family daemon [install|uninstall|status]  Manage the OS heartbeat. Interval comes from the board (default 180s)
   agy-family leave                              Disconnect this device and delete local invite token
-  agy-family uninstall                          Remove hook, /family skill, OS daemon, and local credentials
+  agy-family uninstall                          Remove hook, /family skill, and local credentials
 
 Host Your Own Board (Family Manager — supports multiple family groups):
-  agy-family deploy [--name agy-family] [--title "..."] [--admin-key <key>] [--self] [--member <name>] [--email <gmail>] [--daemon]
+  agy-family deploy [--name agy-family] [--title "..."] [--admin-key <key>] [--self] [--member <name>] [--email <gmail>]
                                                 One-command deploy/upgrade on Cloudflare Workers + D1 (free tier, no git clone)
   agy-family host [show|ls|use <group>|link|unlink [group]]
                                                 List, switch, link, or unlink hosted family group boards on this machine
-  agy-family master [bind|sync|set|status|unlink] [--group <group>] [--email <gmail>] [--refresh] [--daemon]
-                                                Bind master account & auto-refresh live 5h / weekly quota every 15m (0 tokens, zero secrets)
+  agy-family master [bind|sync|set|status|unlink] [--group <group>] [--email <gmail>] [--refresh]
+                                                Bind master account & auto-refresh live 5h / weekly quota on each sync (0 tokens, zero secrets)
   agy-family invite <name> [--group <group>] [--email <gmail>] [--quota <pct>] [--role member|manager]
                                                 Create a member and print their ready-to-paste one-line join command
   agy-family serve [--port 8787] [--db path] [--admin-key <key>] [--title "..."]
@@ -369,18 +364,8 @@ async function runSyncOnce({
   const res = await pushSyncPayload({ url: cfg.url, token: cfg.token, payload });
   writePrivateJson(syncedHashesPath(home), nextSyncedHashes);
   writePrivateJson(lastResultPath(home), res);
-  const learned = rememberServerSyncInterval({ home, intervalSeconds: res?.syncIntervalSeconds });
+  rememberServerSyncInterval({ home, intervalSeconds: res?.syncIntervalSeconds });
   noteAutoSyncCompleted({ home });
-  try {
-    alignDaemonToBoardInterval({
-      home,
-      executable: process.execPath,
-      cliPath: THIS_CLI_PATH,
-      intervalSeconds: learned || resolveSyncIntervalSeconds({ home }),
-    });
-  } catch {
-    // A missing OS scheduler must not fail the sync that just uploaded.
-  }
   syncLocalPricingCache({ home, force: false }).catch(() => {});
 
   if (res?.member) {
@@ -543,7 +528,7 @@ async function runHookCommand(eventArg) {
   }
 }
 
-async function performJoin({ rawInvite, noHook = false, withDaemon = false }) {
+async function performJoin({ rawInvite, noHook = false }) {
   const parsed = decodeInviteInput(rawInvite);
   const prev = getOrCreateClientConfig();
   const next = {
@@ -575,16 +560,6 @@ async function performJoin({ rawInvite, noHook = false, withDaemon = false }) {
       `✓ Enabled zero-secret statusLine quota capture (${tap.chained ? 'chained seamlessly with your existing statusLine' : 'standalone'})`,
     );
   }
-  if (withDaemon) {
-    const d = installBackgroundDaemon({
-      executable: process.execPath,
-      cliPath: THIS_CLI_PATH,
-      intervalSeconds: resolveSyncIntervalSeconds(),
-    });
-    if (d.kind === 'launchd' || d.kind === 'cron' || d.kind === 'schtasks') {
-      console.log(`✓ Installed background heartbeat (${d.kind}, every ${d.intervalSeconds}s)`);
-    }
-  }
 
   await runSyncOnce({ cfg: next, dryRun: false, fullSync: true });
   if (!noHook) {
@@ -614,14 +589,13 @@ async function main() {
 
   if (cmd === 'join') {
     const noHook = args.includes('--no-hook');
-    const withDaemon = args.includes('--daemon');
     const inviteParts = args.slice(1).filter((a) => !a.startsWith('--'));
     const raw = inviteParts.join(' ').trim();
     if (!raw) {
-      console.error('Usage: agy-family join <agyfam://join?...> [--no-hook] [--daemon]');
+      console.error('Usage: agy-family join <agyfam://join?...> [--no-hook]');
       process.exit(1);
     }
-    await performJoin({ rawInvite: raw, noHook, withDaemon });
+    await performJoin({ rawInvite: raw, noHook });
     return;
   }
 
@@ -663,7 +637,7 @@ async function main() {
             forceQuota: forceProbeNow,
           });
         } catch (err) {
-          // If this machine is also syncing master quota via daemon, don't fail the whole tick on a revoked member token.
+          // If this machine is also syncing master quota, don't fail the whole tick on a revoked member token.
           if (hasMasterHost && quiet) return;
           throw err;
         }
@@ -727,36 +701,6 @@ async function main() {
     return;
   }
 
-  if (cmd === 'daemon') {
-    const action = (args[1] || 'status').toLowerCase();
-    if (action === 'install' || action === 'on') {
-      if (args.includes('--interval')) {
-        console.log('Sync interval is set on the family board. Local --interval is ignored.');
-      }
-      const intervalSeconds = resolveSyncIntervalSeconds();
-      const res = installBackgroundDaemon({
-        executable: process.execPath,
-        cliPath: THIS_CLI_PATH,
-        intervalSeconds,
-      });
-      if (res.kind === 'unsupported') {
-        console.log(`Background daemon auto-install is not supported on ${res.platform}; use "agy-family sync --watch" instead.`);
-      } else {
-        console.log(`✓ Installed background sync daemon (${res.kind}, every ${res.intervalSeconds}s, from the family board).`);
-      }
-      return;
-    }
-    if (action === 'uninstall' || action === 'off' || action === 'remove') {
-      const res = uninstallBackgroundDaemon();
-      console.log(`✓ Background daemon (${res.kind}): ${res.removed ? 'removed' : 'not installed'}.`);
-      return;
-    }
-    const status = inspectBackgroundDaemon();
-    const every = status.installed && status.intervalSeconds ? `, every ${status.intervalSeconds}s` : '';
-    console.log(`Background heartbeat daemon (${status.kind}): ${status.installed ? 'installed' : 'not installed'}${every}`);
-    return;
-  }
-
   if (cmd === 'audit') {
     const last = readJsonSafe(lastPayloadPath());
     if (!last) {
@@ -801,7 +745,6 @@ async function main() {
     const localAcct = readLocalActiveEmailHint();
     const mCfg = readMasterConfig();
     const hookSt = inspectAntigravityIntegration();
-    const daemonSt = inspectBackgroundDaemon();
     const tapSt = inspectStatusLineTap();
 
     const hostInfos = await Promise.all(
@@ -924,8 +867,6 @@ async function main() {
             integrations: {
               hookEnabled: Boolean(hookSt.hookInstalled && hookSt.hookEnabled),
               skillInstalled: Boolean(hookSt.skillInstalled),
-              daemonInstalled: Boolean(daemonSt.installed),
-              daemonKind: daemonSt.kind,
             },
           },
           null,
@@ -953,7 +894,7 @@ async function main() {
 
     console.log(`\n🏠 我管理的家庭组 (Hosted Groups — ${hostInfos.length}):`);
     if (hostInfos.length === 0) {
-      console.log('   (暂无 — 运行 "agy-family deploy --self --daemon" 免费一键部署家庭组看板)');
+      console.log('   (暂无 — 运行 "agy-family deploy --self" 免费一键部署家庭组看板)');
     } else {
       for (const h of hostInfos) {
         const star = h.active ? '★ ' : '  ';
@@ -995,7 +936,7 @@ async function main() {
 
     console.log('\n👥 我加入的家庭组 (Joined Group):');
     if (!joinedInfo) {
-      console.log('   (暂未加入 — 运行 "agy-family join <邀请码> --daemon" 加入家庭组)');
+      console.log('   (暂未加入 — 运行 "agy-family join <邀请码>" 加入家庭组)');
     } else {
       const sameTag = joinedInfo.sameAsHostedIndex
         ? `  (同我管理的家庭组 [${joinedInfo.sameAsHostedIndex}] ${joinedInfo.sameAsHostedId})`
@@ -1020,7 +961,6 @@ async function main() {
 
     console.log('\n⚙ 本地自动化:');
     console.log(`   /family 钩子 : ${hookSt.hookInstalled && hookSt.hookEnabled ? '已启用' : '未启用'}`);
-    console.log(`   定时守护进程 : ${daemonSt.installed ? `已安装 (${daemonSt.kind})` : '未安装'}`);
     const masterDisplay = mCfg?.emailAddress || mCfg?.maskedEmail || '已绑定';
     const masterMatchNote =
       mCfg?.emailHash && localAcct?.emailHash && mCfg.emailHash !== localAcct.emailHash
@@ -1192,14 +1132,13 @@ async function main() {
   if (cmd === 'uninstall') {
     uninstallAntigravityIntegration();
     uninstallStatusLineTap();
-    uninstallBackgroundDaemon();
     removeMasterConfig();
     rmSync(clientConfigPath(), { force: true });
     rmSync(syncedHashesPath(), { force: true });
     rmSync(accountLedgerPath(), { force: true });
     rmSync(lastResultPath(), { force: true });
     rmSync(scanCachePath(), { force: true });
-    console.log('✓ Removed agy-family hook, /family skill, background daemon, and local credentials.');
+    console.log('✓ Removed agy-family hook, /family skill, and local credentials.');
     return;
   }
 
@@ -1213,7 +1152,6 @@ async function main() {
     const dryRun = args.includes('--dry-run');
     const joinSelf = args.includes('--self') || args.includes('--join-self');
     const noHook = args.includes('--no-hook');
-    const withDaemon = args.includes('--daemon');
     const selfName = readFlag(args, '--member') || (() => {
       try {
         return userInfo().username || 'Owner';
@@ -1280,17 +1218,17 @@ async function main() {
             quotaPct: selfQuota ? Number(selfQuota) : null,
           });
           console.log(`\n✓ Created Family Manager "${created.member?.name || selfName}" — joining this device now...`);
-          await performJoin({ rawInvite: created.inviteUri, noHook, withDaemon });
+          await performJoin({ rawInvite: created.inviteUri, noHook });
         }
       }
     }
 
     console.log('\nNext steps:');
     console.log('  Open board    : agy-family open');
-    console.log('  Master quota  : agy-family master bind --daemon');
+    console.log('  Master quota  : agy-family master bind');
     console.log('  Invite member : agy-family invite "Alice" --email "alice@gmail.com"');
     if (!joinSelf) {
-      console.log('  Join yourself : agy-family deploy --self --member "YourName" --daemon');
+      console.log('  Join yourself : agy-family deploy --self --member "YourName"');
     }
     return;
   }
@@ -1413,7 +1351,7 @@ async function main() {
       }
       const mCfg = readMasterConfig();
       if (!mCfg) {
-        console.error('No master account bound yet. Run "agy-family master bind --daemon".');
+        console.error('No master account bound yet. Run "agy-family master bind".');
         process.exit(1);
       }
       const res = await runMasterQuotaSync({
@@ -1500,17 +1438,6 @@ async function main() {
         );
       }
 
-      if (args.includes('--daemon')) {
-        const d = installBackgroundDaemon({
-          executable: process.execPath,
-          cliPath: THIS_CLI_PATH,
-          intervalSeconds: resolveSyncIntervalSeconds(),
-        });
-        if (d.kind === 'launchd' || d.kind === 'cron' || d.kind === 'schtasks') {
-          console.log(`✓ Background sync daemon active (${d.kind}, every ${d.intervalSeconds}s)`);
-        }
-      }
-
       const existingQ = extractLocalSubscriptionQuota({ masterConfig: saved });
       if (targetUrl && targetKey) {
         if (existingQ) {
@@ -1519,7 +1446,7 @@ async function main() {
           console.log('ℹ Probing live master subscription quota via agy CLI (0 tokens)...');
           const syncRes = await runMasterQuotaSync({ quiet: false, urlOverride: targetUrl, adminKeyOverride: targetKey, refresh: true });
           if (!syncRes) {
-            console.log('ℹ Quota auto-refreshes every 15m in background via daemon (0 tokens), or calibrate immediately with `agy-family master set`.');
+            console.log('ℹ Quota auto-refreshes whenever the bound master account is active in agy CLI (0 tokens), or calibrate immediately with `agy-family master set`.');
           }
         } else {
           console.log('ℹ Quota auto-refreshes whenever the bound master account is signed in (or via any verified family member), or calibrate with `agy-family master set`.');
@@ -1548,7 +1475,7 @@ async function main() {
         console.log(`  Local CLI Now : ${localNow.email || localNow.maskedEmail}${matchStr}`);
       }
       console.log(
-        `  Quota Capture : ${tapStatus.installed ? `active (${tapStatus.chained ? 'chained with existing statusLine' : 'standalone'})` : 'not installed (run "agy-family master bind --daemon")'}`,
+        `  Quota Capture : ${tapStatus.installed ? `active (${tapStatus.chained ? 'chained with existing statusLine' : 'standalone'})` : 'not installed (run "agy-family master bind")'}`,
       );
       console.log(`  Config File   : ${masterConfigPath()}`);
       const localQ = extractLocalSubscriptionQuota({ masterConfig: mCfg });
@@ -1565,7 +1492,7 @@ async function main() {
       }
     } else {
       console.log('  Bound Account : none');
-      console.log('  Quick setup   : agy-family master bind --daemon [--email master@gmail.com]');
+      console.log('  Quick setup   : agy-family master bind [--email master@gmail.com]');
     }
     if (targetUrl && targetKey) {
       try {
@@ -1589,7 +1516,7 @@ async function main() {
       }
       if (reg.hosts.length === 0) {
         console.log('No hosted boards configured on this machine yet.');
-        console.log('  Deploy a free Cloudflare board : agy-family deploy --self --daemon');
+        console.log('  Deploy a free Cloudflare board : agy-family deploy --self');
         console.log('  Or link an existing board      : agy-family host link --url <https://...> --admin-key <adm_...>');
         return;
       }
@@ -1680,7 +1607,7 @@ async function main() {
         process.exit(1);
       }
       console.log('No hosted board configured on this machine yet.');
-      console.log('  Deploy a free Cloudflare board : agy-family deploy --self --daemon');
+      console.log('  Deploy a free Cloudflare board : agy-family deploy --self');
       console.log('  Or link an existing board      : agy-family host link --url <https://...> --admin-key <adm_...>');
       return;
     }

@@ -465,7 +465,7 @@ export async function createMemberInvite({
     fetchFn,
   });
   const inviteUri = res.inviteUri || '';
-  const joinCommand = inviteUri ? `npm i -g agy-family && agy-family join "${inviteUri}" --daemon` : '';
+  const joinCommand = inviteUri ? `npm i -g agy-family && agy-family join "${inviteUri}"` : '';
   return { ...res, joinCommand };
 }
 

@@ -192,7 +192,8 @@ test('createMemberInvite hits /api/admin/members and generates ready-to-paste jo
     assert.equal(res.member.name, 'Bob');
     assert.equal(res.member.emailHint, 'bo***@gmail.com');
     assert.ok(res.joinCommand.startsWith('npm i -g agy-family && agy-family join "agyfam://join?d='));
-    assert.ok(res.joinCommand.endsWith('" --daemon'));
+    assert.ok(res.joinCommand.endsWith('"'));
+    assert.ok(!res.joinCommand.includes('--daemon'));
     const decoded = decodeInviteInput(res.inviteUri);
     assert.equal(decoded.url, 'https://fam.example.com');
     assert.equal(decoded.memberName, 'Bob');

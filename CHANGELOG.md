@@ -2,6 +2,15 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.16] - 2026-12-02
+
+### Removed
+- **OS background heartbeat daemon**: Dropped the standalone OS scheduler entirely (macOS launchd `LaunchAgent`, Linux `crontab`, Windows Task Scheduler + VBScript launcher) along with the `agy-family daemon [install|uninstall|status]` subcommand and the `--daemon` flag on `join` / `deploy` / `master bind`. Removed `installBackgroundDaemon`, `uninstallBackgroundDaemon`, `inspectBackgroundDaemon`, and `alignInstalledDaemonInterval` from `packages/cli/src/hook.mjs`.
+
+### Changed
+- Auto-sync now relies solely on the **`Stop` hook** (a throttled detached delta sync after each IDE/CLI turn) and `agy-family sync --watch`. The board-configured sync interval still throttles both. Usage and subscription quota (including the on-device keychain refresh for Desktop-IDE-only members) upload automatically while a member is active; quota is handled by the monotonic reconcile (expired windows reset to 100%) when a member goes idle, so no idle-time scheduler is needed.
+- `--daemon` is now silently ignored if passed, so existing invite commands and scripts keep working. Help text, the web UI onboarding/join snippets, `scripts/install.sh`, and both READMEs updated to drop `--daemon`.
+
 ## [0.6.15] - 2026-12-02
 
 ### Added

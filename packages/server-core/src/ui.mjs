@@ -2182,7 +2182,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.15 · 点击查看更新方式">v0.6.15</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.16 · 点击查看更新方式">v0.6.16</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2378,7 +2378,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono" id="footerVersion">agy-family v0.6.15 · MIT</span>
+    <span class="mono" id="footerVersion">agy-family v0.6.16 · MIT</span>
   </footer>
 </main>
 
@@ -2411,7 +2411,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.15</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.16</div>
       </div>
     </aside>
 
@@ -2499,10 +2499,10 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
           <div class="sec-h" data-i18n="masterAutoSyncHead">命令行自动同步主号订阅额度（推荐）</div>
           <div class="guide-card" style="margin-bottom:12px">
             <div style="font-size:12px;color:var(--body);line-height:1.55" id="masterCliGuideDesc">
-              在主号电脑（或任意已登录家庭组账号的 Windows / macOS / Linux 电脑）运行下方命令，支持 <strong>CLI 对话即时采集 + 后台每 15 分钟零 Token 静默探针自动刷新</strong>（即使全员仅用桌面 IDE、从不开 CLI 也能自动更新 5h / 周余量；完全零 OAuth 密钥，自动串联保留原有状态栏）：
+              在主号电脑（或任意已登录家庭组账号的 Windows / macOS / Linux 电脑）运行下方命令，支持 <strong>CLI 对话即时采集 + 每次同步时零 Token 静默探针刷新</strong>（即使全员仅用桌面 IDE、从不开 CLI，也能从系统钥匙串读取本机凭证刷新 5h / 周余量；完全零 OAuth 密钥，自动串联保留原有状态栏）：
             </div>
             <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
-              <div class="code-block mono" style="flex:1;margin:0" id="masterCliCmd">agy-family master bind --daemon</div>
+              <div class="code-block mono" style="flex:1;margin:0" id="masterCliCmd">agy-family master bind</div>
               <button type="button" class="btn btn-sm" id="copyMasterCmdBtn">复制</button>
             </div>
           </div>
@@ -2740,7 +2740,7 @@ const I18N = {
     resetDay: '月度重置日', warnPct: '份额预警比例 (%)', offlineHrs: '离线判定 (h)',
     syncIntervalLbl: '组员同步间隔（秒）',
     syncIntervalHintLbl: '同步说明',
-    syncIntervalHint: 'CLI 后台和 Stop hook 共用。用量和订阅额度同一次上传。还没同步到这个值时用 180 秒。',
+    syncIntervalHint: 'Stop hook 与 sync --watch 共用。用量和订阅额度同一次上传。还没同步到这个值时用 180 秒。',
     tzLbl: '统计时区',
     viewKeyLbl: '家庭组查看密码（留空则公开，新邀请码自动携带）',
     notifySubhead: '群通知（Webhook）', webhookTypeLbl: '平台',
@@ -2784,7 +2784,7 @@ const I18N = {
     resetDay: 'Billing reset day', warnPct: 'Share warn %', offlineHrs: 'Offline hours',
     syncIntervalLbl: 'Member sync interval (seconds)',
     syncIntervalHintLbl: 'Sync interval',
-    syncIntervalHint: 'CLI daemon and Stop hook share this. Usage and subscription quota upload together. 180s until a member has synced.',
+    syncIntervalHint: 'The Stop hook and sync --watch share this. Usage and subscription quota upload together. 180s until a member has synced.',
     tzLbl: 'Timezone',
     viewKeyLbl: 'Family group view key (optional; auto-carried in new invites)',
     notifySubhead: 'Group notifications (Webhook)', webhookTypeLbl: 'Platform',
@@ -3024,12 +3024,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.15');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.16');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.15';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.16';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3046,7 +3046,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.15').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.16').replace(/^v/i, '').trim();
   const upgradeCmd = 'npm i -g agy-family@latest && agy-family hook on && agy-family sync';
   if (lang === 'zh') {
     el.innerHTML =
@@ -3062,8 +3062,8 @@ function renderGuideBody() {
         '</div>' +
       '</div>' +
       '<div class="guide-card"><strong>统一 CLI 一行接入（Windows / macOS / Linux · 桌面 IDE 与 agy CLI 通用）</strong>' +
-      '<div style="color:var(--body);margin-top:6px;line-height:1.6">复制家庭组管理员发来的 1 行命令在终端执行（需 Node.js ≥ 22.13），即可同时托管本机 <strong>Antigravity 桌面版 IDE + agy CLI</strong>，自动开启后台增量心跳并全局注册 <code>/family</code> 零 Token 指令：</div>' +
-      '<div class="code-block mono">npm i -g agy-family &amp;&amp; agy-family join "agyfam://join?d=..." --daemon</div>' +
+      '<div style="color:var(--body);margin-top:6px;line-height:1.6">复制家庭组管理员发来的 1 行命令在终端执行（需 Node.js ≥ 22.13），即可同时托管本机 <strong>Antigravity 桌面版 IDE + agy CLI</strong>，开启对话级自动同步并全局注册 <code>/family</code> 零 Token 指令：</div>' +
+      '<div class="code-block mono">npm i -g agy-family &amp;&amp; agy-family join "agyfam://join?d=..."</div>' +
       '<div style="color:var(--muted);font-size:11.5px;margin-top:6px">在桌面 IDE 或 CLI 对话框随时输入 <code>/family</code>、<code>/family 7d</code>、<code>/family sync</code>、<code>/family audit</code>（0 Token 消耗）。</div></div>' +
       '<div class="guide-card"><strong>隐私承诺与非家庭组号自动免计</strong>' +
       '<div style="color:var(--body);margin-top:6px;line-height:1.6">仅只读扫描本机对话 SQLite 数值元数据（小时桶 / 模型 / Token 计数），<strong>绝不上传 Prompt、代码、路径或 Google 凭据</strong>；若管理员绑定了家庭组邮箱 <code>SHA-256</code> 指纹，切到个人/工作号期间产生的用量会自动排除免计。</div></div>';
@@ -3081,8 +3081,8 @@ function renderGuideBody() {
         '</div>' +
       '</div>' +
       '<div class="guide-card"><strong>Unified One-Line CLI Setup (Windows / macOS / Linux · Desktop IDE &amp; agy CLI)</strong>' +
-      '<div style="color:var(--body);margin-top:6px;line-height:1.6">Run the 1-line command from your family manager (requires Node.js ≥ 22.13) to cover both <strong>Antigravity Desktop IDE and agy CLI</strong>, enable background delta sync, and register <code>/family</code> everywhere:</div>' +
-      '<div class="code-block mono">npm i -g agy-family &amp;&amp; agy-family join "agyfam://join?d=..." --daemon</div>' +
+      '<div style="color:var(--body);margin-top:6px;line-height:1.6">Run the 1-line command from your family manager (requires Node.js ≥ 22.13) to cover both <strong>Antigravity Desktop IDE and agy CLI</strong>, enable per-turn delta sync, and register <code>/family</code> everywhere:</div>' +
+      '<div class="code-block mono">npm i -g agy-family &amp;&amp; agy-family join "agyfam://join?d=..."</div>' +
       '<div style="color:var(--muted);font-size:11.5px;margin-top:6px">Type <code>/family</code>, <code>/family 7d</code>, <code>/family sync</code>, or <code>/family audit</code> anytime in IDE or CLI with 0 tokens.</div></div>' +
       '<div class="guide-card"><strong>Privacy &amp; Non-Family Account Auto-Skip</strong>' +
       '<div style="color:var(--body);margin-top:6px;line-height:1.6">Scans only local read-only SQLite numeric stats — never prompts, code, paths, or credentials. When a family email SHA-256 is bound, switching to any other Google account automatically skips non-family usage.</div></div>';
@@ -3718,7 +3718,7 @@ function renderMemberRows(d) {
           '<li>2. ' + esc(lang === 'zh' ? '添加家庭成员（最多 6 人：1 位管理员 + 5 位成员，配额比例留空自动均分）' : 'Add up to 6 members (leave quota blank for automatic equal split)') + '</li>' +
           '<li>3. ' + esc(lang === 'zh' ? '复制一行接入命令发给成员，粘贴执行后 IDE 与 CLI 自动同步并启用 /family' : 'Send each member their 1-line command to sync IDE & CLI automatically') + '</li>' +
         '</ol>' +
-        '<div class="empty-code mono">npm i -g agy-family &amp;&amp; agy-family join "agyfam://join?d=..." --daemon</div>' +
+        '<div class="empty-code mono">npm i -g agy-family &amp;&amp; agy-family join "agyfam://join?d=..."</div>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
           '<button class="btn btn-primary" id="emptyOpenAdminBtn">' + esc(lang === 'zh' ? '打开家庭组管理，添加成员' : 'Open Family Manager') + '</button>' +
           '<button class="btn" id="emptyOpenGuideBtn">' + esc(t('guideBtn')) + '</button>' +
@@ -4224,7 +4224,7 @@ async function adminReq(path, opts = {}) {
 
 function showInvite(uri, name) {
   latestInviteUri = uri;
-  const cliOneLiner = 'npm i -g agy-family && agy-family join "' + uri + '" --daemon';
+  const cliOneLiner = 'npm i -g agy-family && agy-family join "' + uri + '"';
   const box = document.getElementById('newInviteOut');
   box.style.display = 'block';
   box.innerHTML =

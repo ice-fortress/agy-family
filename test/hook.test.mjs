@@ -9,15 +9,11 @@ import {
   agySkillPath,
   FAMILY_HOOK_NAME,
   handlePreInvocation,
-  alignInstalledDaemonInterval,
   handleStop,
   inspectAntigravityIntegration,
-  inspectBackgroundDaemon,
   installAntigravityIntegration,
-  installBackgroundDaemon,
   parseFamilySlashCommand,
   uninstallAntigravityIntegration,
-  uninstallBackgroundDaemon,
 } from '../packages/cli/src/hook.mjs';
 
 test('getOrCreateSharedDeviceId persists a single anonymous ID shared across CLI invocations', () => {
@@ -195,7 +191,7 @@ test('handlePreInvocation renders /family inline with 0 tokens and injects throt
   }
 });
 
-test('handleStop follows the board sync interval (default 180s) and the daemon installs at that interval', () => {
+test('handleStop throttles the detached background sync to the board interval (default 180s)', () => {
   const home = mkdtempSync(join(tmpdir(), 'agf-stop-'));
   try {
     const cfgDir = join(home, '.config', 'agy-family');
@@ -233,100 +229,6 @@ test('handleStop follows the board sync interval (default 180s) and the daemon i
     handleStop({ home, executable: '/bin/node', cliPath: '/bin/cli.mjs', now: 360_000, spawnFn: fakeSpawn });
     handleStop({ home, executable: '/bin/node', cliPath: '/bin/cli.mjs', now: 400_000, spawnFn: fakeSpawn });
     assert.equal(spawned.length, 4);
-
-    const inst = installBackgroundDaemon({
-      home,
-      executable: '/bin/node',
-      cliPath: '/bin/cli.mjs',
-      intervalSeconds: 60,
-      platform: 'darwin',
-      dryRunSystemctl: true,
-    });
-    assert.equal(inst.kind, 'launchd');
-    assert.equal(inst.intervalSeconds, 60);
-    assert.equal(existsSync(inst.path), true);
-    assert.match(readFileSync(inst.path, 'utf8'), /<key>StartInterval<\/key>\s*<integer>60<\/integer>/);
-    const same = alignInstalledDaemonInterval({
-      home,
-      executable: '/bin/node',
-      cliPath: '/bin/cli.mjs',
-      intervalSeconds: 60,
-      platform: 'darwin',
-      dryRunSystemctl: true,
-    });
-    assert.equal(same.aligned, false);
-    const moved = alignInstalledDaemonInterval({
-      home,
-      executable: '/bin/node',
-      cliPath: '/bin/cli.mjs',
-      intervalSeconds: 180,
-      platform: 'darwin',
-      dryRunSystemctl: true,
-    });
-    assert.equal(moved.aligned, true);
-    assert.match(readFileSync(inst.path, 'utf8'), /<key>StartInterval<\/key>\s*<integer>180<\/integer>/);
-    const rem = uninstallBackgroundDaemon({ home, platform: 'darwin', dryRunSystemctl: true });
-    assert.equal(rem.removed, true);
-    assert.equal(existsSync(inst.path), false);
-
-    // Windows Task Scheduler + silent VBScript launcher (zero console flash)
-    const winInst = installBackgroundDaemon({
-      home,
-      executable: 'C:\\Program Files\\nodejs\\node.exe',
-      cliPath: 'C:\\Users\\Alice\\agy-family.mjs',
-      platform: 'win32',
-      dryRunSystemctl: true,
-    });
-    assert.equal(winInst.kind, 'schtasks');
-    assert.equal(existsSync(winInst.path), true);
-    const vbsContent = readFileSync(winInst.path, 'utf8');
-    assert.ok(vbsContent.includes('WScript.Shell'));
-    assert.ok(vbsContent.includes('sync --quiet'));
-    assert.ok(vbsContent.includes(', 0, False'));
-    assert.equal(inspectBackgroundDaemon({ home, platform: 'win32', dryRunSystemctl: true }).installed, true);
-    const winRem = uninstallBackgroundDaemon({ home, platform: 'win32', dryRunSystemctl: true });
-    assert.equal(winRem.removed, true);
-    assert.equal(existsSync(winInst.path), false);
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-  }
-});
-
-test('a 5 second board interval is installed below the old 60 second floor', () => {
-  const home = mkdtempSync(join(tmpdir(), 'agf-5s-'));
-  try {
-    const mac = installBackgroundDaemon({
-      home,
-      executable: '/bin/node',
-      cliPath: '/bin/cli.mjs',
-      intervalSeconds: 5,
-      platform: 'darwin',
-      dryRunSystemctl: true,
-    });
-    assert.equal(mac.intervalSeconds, 5);
-    assert.match(readFileSync(mac.path, 'utf8'), /<integer>5<\/integer>/);
-
-    const linux = installBackgroundDaemon({
-      home,
-      executable: '/bin/node',
-      cliPath: '/bin/cli.mjs',
-      intervalSeconds: 3,
-      platform: 'linux',
-      dryRunSystemctl: true,
-    });
-    assert.equal(linux.intervalSeconds, 5);
-    assert.match(linux.line, /sleep 5/);
-
-    const win = installBackgroundDaemon({
-      home,
-      executable: 'C:\\Program Files\\nodejs\\node.exe',
-      cliPath: 'C:\\Users\\Alice\\agy-family.mjs',
-      intervalSeconds: 5,
-      platform: 'win32',
-      dryRunSystemctl: true,
-    });
-    assert.equal(win.intervalSeconds, 5);
-    assert.match(readFileSync(win.path, 'utf8'), /WScript\.Sleep 5000/);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

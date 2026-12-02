@@ -43,12 +43,12 @@ ln -sf "$INSTALL_DIR/packages/cli/bin/agy-family.mjs" "$BIN_DIR/agy-family"
 echo "✓ Installed agy-family -> $BIN_DIR/agy-family"
 
 if [ -n "$INVITE_URI" ]; then
-  "$BIN_DIR/agy-family" join "$INVITE_URI" --daemon
+  "$BIN_DIR/agy-family" join "$INVITE_URI"
 else
   "$BIN_DIR/agy-family" hook on
   echo ""
   echo "Next step — paste your personal invite code:"
-  echo "  $BIN_DIR/agy-family join \"agyfam://join?d=...\" --daemon"
+  echo "  $BIN_DIR/agy-family join \"agyfam://join?d=...\""
 fi
 
 case ":$PATH:" in

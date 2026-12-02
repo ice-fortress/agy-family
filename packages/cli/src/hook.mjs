@@ -704,8 +704,12 @@ export async function handlePreInvocation(
         );
       }
       const acctSuffix = m.accountStatus === 'verified' ? ' · `✓ 家庭组号`' : '';
+      const quotaDetail =
+        m.quotaMode === 'subscription'
+          ? `本轮周限额已用 \`${m.quotaUsedPct ?? 0}%\`（占总池 \`${m.poolUsedPct ?? 0}%\` / 分配份额 \`${m.quotaPct ?? 100}%\` · 今日参考 \`${fmtUsd(m.dailyUsedUsd)}\`）`
+          : `今日占比 \`${m.sharePct ?? 0}%\`（分配份额 \`${m.quotaPct ?? 100}%\` · 参考 \`${fmtUsd(m.dailyUsedUsd)}\`）`;
       return buildZeroTokenMarkdownResponse(
-        `✅ 同步完成（${cmd.fullSync ? '全量' : '增量'} \`${res?.acceptedBuckets ?? 0}\` 桶）· **${m.name || cfg.memberName || '本人'}**${acctSuffix} 今日占比 \`${m.sharePct ?? 0}%\`（分配份额 \`${m.quotaPct ?? 100}%\` · 参考 \`${fmtUsd(m.dailyUsedUsd)}\`）`,
+        `✅ 同步完成（${cmd.fullSync ? '全量' : '增量'} \`${res?.acceptedBuckets ?? 0}\` 桶）· **${m.name || cfg.memberName || '本人'}**${acctSuffix} ${quotaDetail}`,
       );
     } catch (err) {
       return buildZeroTokenMarkdownResponse(`❌ 同步失败：${err?.message || err}`);
@@ -745,7 +749,7 @@ export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(),
   const { payload, scan, nextSyncedHashes, nextAccountLedger } = await buildSyncPayload({
     deviceId,
     clientKind: 'cli',
-    clientVersion: '0.6.24',
+    clientVersion: '0.6.25',
     home,
     fileCache: cache,
     syncedHashes: prevHashes,

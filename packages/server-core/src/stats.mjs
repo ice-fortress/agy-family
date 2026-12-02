@@ -268,7 +268,10 @@ export function normalizeSubscriptionQuotaPayload(raw, now = Date.now()) {
   }
 
   const rawObs = Number(raw.observedAt ?? raw.updatedAt ?? now);
-  const observedAt = Number.isFinite(rawObs) && rawObs > QUOTA_EPOCH_SENTINEL_MS ? Math.round(rawObs) : now;
+  const maxFutureObs = now + 5 * 60_000;
+  const observedAt = Number.isFinite(rawObs) && rawObs > QUOTA_EPOCH_SENTINEL_MS
+    ? Math.min(Math.round(rawObs), maxFutureObs)
+    : now;
   const planTier = normalizePlanTierLabel(raw.planTier ?? raw.plan_tier ?? raw.tier ?? '');
   const accountLabel = String(raw.accountLabel ?? raw.account_label ?? raw.maskedEmail ?? '').trim().slice(0, 48);
   const source = String(raw.source || 'sync').trim().slice(0, 24) || 'sync';
@@ -444,8 +447,9 @@ function reconcileQuotaBucket(candidates, { now, maxAgeMs }) {
     const sameWindow = activeFuture.filter((c) => Math.abs(c.rawReset - newest.rawReset) <= 10 * 60_000);
     sameWindow.sort((a, b) => {
       if (Math.abs(a.effPct - b.effPct) > 0.5) return a.effPct - b.effPct;
+      if (b.observedAt !== a.observedAt) return b.observedAt - a.observedAt;
       if (a.isMaster !== b.isMaster) return a.isMaster ? -1 : 1;
-      return b.observedAt - a.observedAt;
+      return b.rawReset - a.rawReset;
     });
     const winner = sameWindow[0];
     return { pct: winner.effPct, resetAt: winner.rawReset, winner };

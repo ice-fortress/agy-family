@@ -74,7 +74,7 @@ import {
   upsertHostEntry,
 } from '../src/host.mjs';
 
-const CLI_VERSION = '0.6.24';
+const CLI_VERSION = '0.6.25';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 const PACKAGE_ROOT = resolve(dirname(THIS_CLI_PATH), '..', '..', '..');
 
@@ -247,6 +247,7 @@ async function runMasterQuotaSync({
         const probeRes = await probeLiveQuotaViaAgyCli({
           home,
           expectedEmailHash: mCfg.emailHash || '',
+          minAgeMs: Math.max(60_000, resolveSyncIntervalSeconds({ home }) * 1000),
           force: refresh,
         });
         if (!quiet && refresh && probeRes.probed) {
@@ -266,7 +267,7 @@ async function runMasterQuotaSync({
   if (!quota) {
     if (!quiet) {
       console.warn(
-        '! No captured master subscription quota yet. Sign into the master account in `agy` CLI (auto-refreshes every 15m in background with 0 tokens), or calibrate manually with "agy-family master set".',
+        '! No captured master subscription quota yet. Sign into the master account in Antigravity IDE or `agy` CLI and run "agy-family sync --refresh-quota".',
       );
     }
     return null;
@@ -323,6 +324,7 @@ async function runSyncOnce({
         const pRes = await probeLiveQuotaViaAgyCli({
           home,
           expectedEmailHash: cfg.expectedEmailHash || '',
+          minAgeMs: Math.max(60_000, resolveSyncIntervalSeconds({ home }) * 1000),
           force: forceQuota,
         });
         if (!quiet && forceQuota) {
@@ -412,18 +414,25 @@ async function runSyncOnce({
       return res;
     }
     const acctNote = m.accountStatus === 'verified' ? ' [✓ family account]' : '';
+    const quotaSummary =
+      m.quotaMode === 'subscription'
+        ? `Weekly limit ${m.quotaUsedPct ?? 0}% (pool ${m.poolUsedPct ?? 0}% / quota ${m.quotaPct ?? 100}% · today ref $${Number(m.dailyUsedUsd || 0).toFixed(2)})`
+        : `Today share ${m.sharePct ?? 0}% (quota ${m.quotaPct ?? 100}% · ref $${Number(m.dailyUsedUsd || 0).toFixed(2)})`;
     console.log(
-      `✓ Synced ${res.acceptedBuckets}/${stats.totalBuckets} buckets (${payload.syncMode}) as "${m.name || cfg.memberName || 'member'}"${acctNote} ` +
-        `· Today share ${m.sharePct ?? 0}% (quota ${m.quotaPct ?? 100}% · ref $${Number(m.dailyUsedUsd || 0).toFixed(2)})`,
+      `✓ Synced ${res.acceptedBuckets}/${stats.totalBuckets} buckets (${payload.syncMode}) as "${m.name || cfg.memberName || 'member'}"${acctNote} · ${quotaSummary}`,
     );
     if (m.quotaStatus === 'over') {
-      console.warn(
-        `⚠ Usage share (${m.sharePct ?? 0}%) is above allocated family quota (${m.quotaPct ?? 100}%).`,
-      );
+      const msg =
+        m.quotaMode === 'subscription'
+          ? `⚠ Weekly subscription limit (${m.quotaUsedPct ?? 0}% of your ${m.quotaPct ?? 100}% share) is over quota.`
+          : `⚠ Usage share (${m.sharePct ?? 0}%) is above allocated family quota (${m.quotaPct ?? 100}%).`;
+      console.warn(msg);
     } else if (m.quotaStatus === 'warn') {
-      console.warn(
-        `! Usage share (${m.sharePct ?? 0}%) is approaching/exceeding allocated family quota (${m.quotaPct ?? 100}%).`,
-      );
+      const msg =
+        m.quotaMode === 'subscription'
+          ? `! Weekly subscription limit (${m.quotaUsedPct ?? 0}% of your ${m.quotaPct ?? 100}% share) is approaching quota.`
+          : `! Usage share (${m.sharePct ?? 0}%) is approaching/exceeding allocated family quota (${m.quotaPct ?? 100}%).`;
+      console.warn(msg);
     }
   }
   return res;
@@ -457,14 +466,15 @@ async function runHookCommand(eventArg) {
         capturedRes = ingestStatusLineQuotaPayload(payload, { home });
       } catch {}
 
+      const statusLinePushIntervalMs = Math.max(15_000, resolveSyncIntervalSeconds({ home }) * 1000);
       if (capturedRes.matchedMaster) {
         try {
           const throttlePath = join(configBaseDir(home), 'last-master-push.json');
           const prev = readJsonSafe(throttlePath);
           const now = Date.now();
-          if (!prev?.ts || now - Number(prev.ts) >= 60_000) {
+          if (!prev?.ts || now - Number(prev.ts) >= statusLinePushIntervalMs) {
             writePrivateJson(throttlePath, { ts: now });
-            const child = spawn(process.execPath, [THIS_CLI_PATH, 'master', 'sync', '--quiet'], {
+            const child = spawn(process.execPath, [THIS_CLI_PATH, 'master', 'sync', '--quiet', '--no-probe'], {
               detached: true,
               stdio: 'ignore',
               windowsHide: true,
@@ -487,12 +497,13 @@ async function runHookCommand(eventArg) {
             const throttlePath = join(configBaseDir(home), 'last-member-quota-push.json');
             const prev = readJsonSafe(throttlePath);
             const now = Date.now();
-            if (!prev?.ts || now - Number(prev.ts) >= 60_000) {
+            if (!prev?.ts || now - Number(prev.ts) >= statusLinePushIntervalMs) {
               writePrivateJson(throttlePath, { ts: now });
-              const child = spawn(process.execPath, [THIS_CLI_PATH, 'sync', '--quiet'], {
+              const child = spawn(process.execPath, [THIS_CLI_PATH, 'sync', '--quiet', '--no-probe'], {
                 detached: true,
                 stdio: 'ignore',
                 windowsHide: true,
+                env: { ...process.env, AGY_FAMILY_SYNC_CLAIMED: '1' },
               });
               child.unref();
             }
@@ -1463,10 +1474,10 @@ async function main() {
           console.log('ℹ Probing live master subscription quota via agy CLI (0 tokens)...');
           const syncRes = await runMasterQuotaSync({ quiet: false, urlOverride: targetUrl, adminKeyOverride: targetKey, refresh: true });
           if (!syncRes) {
-            console.log('ℹ Quota auto-refreshes whenever the bound master account is active in agy CLI (0 tokens), or calibrate immediately with `agy-family master set`.');
+            console.log('ℹ Quota auto-refreshes whenever the bound master account is active in agy CLI (0 tokens), or refresh immediately with `agy-family sync --refresh-quota`.');
           }
         } else {
-          console.log('ℹ Quota auto-refreshes whenever the bound master account is signed in (or via any verified family member), or calibrate with `agy-family master set`.');
+          console.log('ℹ Quota auto-refreshes whenever the bound master account is signed in (or via any verified family member), or refresh with `agy-family sync --refresh-quota`.');
         }
       } else {
         console.log('ℹ No hosted board linked yet — run "agy-family deploy" or "agy-family host link".');
@@ -1505,7 +1516,7 @@ async function main() {
           `  Local Cache   : ${localQ.planTier ? `${localQ.planTier} · ` : ''}Gemini 5h ${g5 !== undefined ? `${Math.round(g5 * 100)}%` : '—'} · wk ${gw !== undefined ? `${Math.round(gw * 100)}%` : '—'} | 3P 5h ${c5 !== undefined ? `${Math.round(c5 * 100)}%` : '—'} · wk ${cw !== undefined ? `${Math.round(cw * 100)}%` : '—'}`,
         );
       } else {
-        console.log('  Local Cache   : waiting for next `agy` turn (or run `agy-family master set ...`)');
+        console.log('  Local Cache   : waiting for next `agy` turn (or run `agy-family sync --refresh-quota`)');
       }
     } else {
       console.log('  Bound Account : none');

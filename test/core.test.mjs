@@ -1158,3 +1158,152 @@ test('Desktop-IDE-only members refresh quota from the OS keychain using the embe
     rmSync(fakeHome, { recursive: true, force: true });
   }
 });
+
+test('Cloud Code quota: keychain fallback on CLI email mismatch, statusline cache trust + expired reset invalidation, and 429 backoff', async () => {
+  const fakeHome = join(tmpdir(), `agy-fam-cloud-hardening-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  const geminiDir = join(fakeHome, '.gemini');
+  mkdirSync(geminiDir, { recursive: true });
+  try {
+    const familyEmail = 'family.member@gmail.com';
+    const personalEmail = 'personal.cli@gmail.com';
+    const familyHash = hashEmailSha256(familyEmail);
+
+    // 1. CLI token file holds personal account, while OS keychain holds family account.
+    writeFileSync(
+      join(geminiDir, 'jetski-standalone-oauth-token'),
+      JSON.stringify({
+        token: { access_token: 'cli-personal-tok', expiry: '2026-12-02T15:00:00Z' },
+        id_token_email: personalEmail,
+      }),
+    );
+    const keychainPayload = JSON.stringify({
+      token: { access_token: 'ide-family-tok', expiry: '2026-12-02T15:00:00Z' },
+      id_token_email: familyEmail,
+    });
+    const fakeExec = () => `go-keyring-base64:${Buffer.from(keychainPayload).toString('base64')}`;
+
+    const resolvedCred = readLocalAntigravityCredential({
+      home: fakeHome,
+      platform: 'darwin',
+      execFileSyncFn: fakeExec,
+      expectedEmailHash: familyHash,
+    });
+    assert.ok(resolvedCred);
+    assert.equal(resolvedCred.email, familyEmail);
+    assert.equal(resolvedCred.accessToken, 'ide-family-tok');
+
+    // Without expectedEmailHash, CLI file still takes precedence
+    const defaultCred = readLocalAntigravityCredential({
+      home: fakeHome,
+      platform: 'darwin',
+      execFileSyncFn: fakeExec,
+    });
+    assert.equal(defaultCred.email, personalEmail);
+
+    // 2. Fresh statusLine cache is trusted within interval, then invalidated immediately when a bucket resetTs passes.
+    const now = Date.parse('2026-12-02T10:00:00Z');
+    rememberServerSyncInterval({ home: fakeHome, intervalSeconds: 300, now });
+    const ingestRes = ingestStatusLineQuotaPayload(
+      {
+        account: { email: familyEmail },
+        plan_tier: 'Google AI Pro',
+        quota: {
+          'gemini-5h': { remainingFraction: 0.4, resetTime: '2026-12-02T10:02:00Z' },
+          'gemini-weekly': { remainingFraction: 0.75, resetTime: '2026-12-08T10:00:00Z' },
+        },
+      },
+      { home: fakeHome, now },
+    );
+    assert.equal(ingestRes.captured, true);
+
+    let summaryCalls = 0;
+    let return429 = false;
+    const fetchFn = async (url) => {
+      if (String(url).endsWith('v1internal:loadCodeAssist')) {
+        return new Response(
+          JSON.stringify({ cloudaicompanionProject: 'proj-fam', currentTier: { id: 'g1-pro-tier' } }),
+          { status: 200 },
+        );
+      }
+      if (String(url).endsWith('v1internal:retrieveUserQuotaSummary')) {
+        summaryCalls += 1;
+        if (return429) return new Response('rate limited', { status: 429 });
+        return new Response(
+          JSON.stringify({
+            groups: [
+              {
+                buckets: [
+                  { bucketId: 'gemini-5h', remainingFraction: 1, resetTime: '2026-12-02T15:02:00Z' },
+                  { bucketId: 'gemini-weekly', remainingFraction: 0.75, resetTime: '2026-12-08T10:00:00Z' },
+                ],
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('not found', { status: 404 });
+    };
+
+    // At now + 30s (reset at +120s not passed yet, interval 300s): statusline cache is trusted -> no network call
+    const cachedRes = await syncPersonalAccountQuota({
+      home: fakeHome,
+      expectedEmailHash: familyHash,
+      now: now + 30_000,
+      fetchFn,
+      credential: resolvedCred,
+    });
+    assert.equal(cachedRes.captured, false);
+    assert.equal(cachedRes.reason, 'cache-fresh');
+    assert.equal(summaryCalls, 0);
+
+    // At now + 130s (past gemini-5h resetTime 10:02:00Z, even though 130s < 300s interval): forces refresh!
+    const expiredResetRes = await syncPersonalAccountQuota({
+      home: fakeHome,
+      expectedEmailHash: familyHash,
+      now: now + 130_000,
+      fetchFn,
+      credential: resolvedCred,
+    });
+    assert.equal(expiredResetRes.captured, true);
+    assert.equal(summaryCalls, 1);
+
+    // 3. HTTP 429 activates 120s backoff for automatic retries; force:true bypasses and clears backoff.
+    return429 = true;
+    const rateLimited = await syncPersonalAccountQuota({
+      home: fakeHome,
+      expectedEmailHash: familyHash,
+      now: now + 500_000,
+      fetchFn,
+      credential: resolvedCred,
+    });
+    assert.equal(rateLimited.captured, false);
+    assert.equal(rateLimited.reason, 'http-429');
+    const callsAfter429 = summaryCalls;
+
+    const backedOff = await syncPersonalAccountQuota({
+      home: fakeHome,
+      expectedEmailHash: familyHash,
+      now: now + 560_000,
+      fetchFn,
+      credential: resolvedCred,
+    });
+    assert.equal(backedOff.captured, false);
+    assert.equal(backedOff.reason, 'backoff');
+    assert.equal(summaryCalls, callsAfter429);
+
+    return429 = false;
+    const forced = await syncPersonalAccountQuota({
+      home: fakeHome,
+      expectedEmailHash: familyHash,
+      now: now + 565_000,
+      force: true,
+      fetchFn,
+      credential: resolvedCred,
+    });
+    assert.equal(forced.captured, true);
+    assert.ok(summaryCalls > callsAfter429);
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+});

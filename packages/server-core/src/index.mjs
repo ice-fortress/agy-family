@@ -27,7 +27,7 @@ import {
 import { FAVICON_SVG, renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.6.24';
+export const SERVER_VERSION = '0.6.25';
 const MAX_BUCKETS_PER_SYNC = 1000;
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
@@ -237,17 +237,18 @@ const UPSERT_SUBSCRIPTION_QUOTA_SQL = `INSERT INTO subscription_quotas
    member_id = COALESCE(excluded.member_id, subscription_quotas.member_id),
    account_label = CASE WHEN excluded.account_label != '' THEN excluded.account_label ELSE subscription_quotas.account_label END,
    plan_tier = CASE WHEN excluded.plan_tier != '' THEN excluded.plan_tier ELSE subscription_quotas.plan_tier END,
-   gemini_5h_pct = excluded.gemini_5h_pct,
-   gemini_5h_reset_at = excluded.gemini_5h_reset_at,
-   gemini_weekly_pct = excluded.gemini_weekly_pct,
-   gemini_weekly_reset_at = excluded.gemini_weekly_reset_at,
-   third_party_5h_pct = excluded.third_party_5h_pct,
-   third_party_5h_reset_at = excluded.third_party_5h_reset_at,
-   third_party_weekly_pct = excluded.third_party_weekly_pct,
-   third_party_weekly_reset_at = excluded.third_party_weekly_reset_at,
+   gemini_5h_pct = COALESCE(excluded.gemini_5h_pct, subscription_quotas.gemini_5h_pct),
+   gemini_5h_reset_at = CASE WHEN excluded.gemini_5h_pct IS NOT NULL THEN excluded.gemini_5h_reset_at ELSE subscription_quotas.gemini_5h_reset_at END,
+   gemini_weekly_pct = COALESCE(excluded.gemini_weekly_pct, subscription_quotas.gemini_weekly_pct),
+   gemini_weekly_reset_at = CASE WHEN excluded.gemini_weekly_pct IS NOT NULL THEN excluded.gemini_weekly_reset_at ELSE subscription_quotas.gemini_weekly_reset_at END,
+   third_party_5h_pct = COALESCE(excluded.third_party_5h_pct, subscription_quotas.third_party_5h_pct),
+   third_party_5h_reset_at = CASE WHEN excluded.third_party_5h_pct IS NOT NULL THEN excluded.third_party_5h_reset_at ELSE subscription_quotas.third_party_5h_reset_at END,
+   third_party_weekly_pct = COALESCE(excluded.third_party_weekly_pct, subscription_quotas.third_party_weekly_pct),
+   third_party_weekly_reset_at = CASE WHEN excluded.third_party_weekly_pct IS NOT NULL THEN excluded.third_party_weekly_reset_at ELSE subscription_quotas.third_party_weekly_reset_at END,
    source = excluded.source,
    observed_at = excluded.observed_at,
-   updated_at = excluded.updated_at`;
+   updated_at = excluded.updated_at
+ WHERE excluded.observed_at >= subscription_quotas.observed_at OR excluded.source = 'manual'`;
 
 function buildSubscriptionQuotaParams(scope, memberId, norm, now) {
   return [
@@ -269,10 +270,22 @@ function buildSubscriptionQuotaParams(scope, memberId, norm, now) {
   ];
 }
 
+function fmtShortCountdownZh(resetAt, now) {
+  if (!resetAt || resetAt <= now) return '';
+  const mins = Math.max(1, Math.round((resetAt - now) / 60_000));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return h > 0 ? (m > 0 ? `约 ${h}h ${m}m 后重置` : `约 ${h}h 后重置`) : `约 ${m}m 后重置`;
+}
+
 async function maybeAlertLowMasterQuota({ db, masterQuota, settings, now, fetchFn }) {
   if (!masterQuota?.configured || !settings?.webhookUrl) return;
+  const tierTag = masterQuota.planTier ? ` (${masterQuota.planTier})` : '';
+  const g5h = masterQuota.gemini?.fiveHourPct;
   const gWk = masterQuota.gemini?.weeklyPct;
+  const tp5h = masterQuota.thirdParty?.fiveHourPct;
   const tpWk = masterQuota.thirdParty?.weeklyPct;
+
   if (gWk !== null && gWk <= 15) {
     const winKey = masterQuota.gemini.weeklyResetAt || Math.floor(now / (24 * 3_600_000));
     await sendDedupedAlert({
@@ -280,7 +293,7 @@ async function maybeAlertLowMasterQuota({ db, masterQuota, settings, now, fetchF
       alertKey: `master:quota:gemini-weekly:${winKey}`,
       kind: 'master.quota.low',
       title: `[${settings.boardTitle}] 主号 Gemini 周订阅额度偏低`,
-      message: `主号${masterQuota.planTier ? ` (${masterQuota.planTier})` : ''} Gemini 周额度仅剩 ${gWk}%（5h 剩余 ${masterQuota.gemini.fiveHourPct ?? '—'}%）。请注意合理安排高频 Agent 任务。`,
+      message: `主号${tierTag} Gemini 周额度仅剩 ${gWk}%（5h 剩余 ${g5h ?? '—'}%）。请注意合理安排高频 Agent 任务。`,
       settings,
       payload: { scope: 'master', pool: 'gemini-weekly', remainingPct: gWk },
       now,
@@ -294,9 +307,177 @@ async function maybeAlertLowMasterQuota({ db, masterQuota, settings, now, fetchF
       alertKey: `master:quota:3p-weekly:${winKey}`,
       kind: 'master.quota.low',
       title: `[${settings.boardTitle}] 主号 Claude/3P 周订阅额度偏低`,
-      message: `主号${masterQuota.planTier ? ` (${masterQuota.planTier})` : ''} Claude/3P 周额度仅剩 ${tpWk}%（5h 剩余 ${masterQuota.thirdParty.fiveHourPct ?? '—'}%）。`,
+      message: `主号${tierTag} Claude/3P 周额度仅剩 ${tpWk}%（5h 剩余 ${tp5h ?? '—'}%）。`,
       settings,
       payload: { scope: 'master', pool: '3p-weekly', remainingPct: tpWk },
+      now,
+      fetchFn,
+    });
+  }
+  if (g5h !== null && g5h <= 0.5 && (gWk === null || gWk > 0.5)) {
+    const winKey = masterQuota.gemini.fiveHourResetAt || Math.floor(now / (5 * 3_600_000));
+    const cd = fmtShortCountdownZh(masterQuota.gemini.fiveHourResetAt, now);
+    await sendDedupedAlert({
+      db,
+      alertKey: `master:quota:gemini-5h:${winKey}`,
+      kind: 'master.quota.limited',
+      title: `[${settings.boardTitle}] 主号 Gemini 5h 额度已触发限速`,
+      message: `主号${tierTag} Gemini 5h 额度已耗尽（${g5h}%），周额度剩余 ${gWk ?? '—'}%${cd ? `，${cd}` : ''}。`,
+      settings,
+      payload: { scope: 'master', pool: 'gemini-5h', remainingPct: g5h, weeklyRemainingPct: gWk },
+      now,
+      fetchFn,
+    });
+  }
+  if (tp5h !== null && tp5h <= 0.5 && (tpWk === null || tpWk > 0.5)) {
+    const winKey = masterQuota.thirdParty.fiveHourResetAt || Math.floor(now / (5 * 3_600_000));
+    const cd = fmtShortCountdownZh(masterQuota.thirdParty.fiveHourResetAt, now);
+    await sendDedupedAlert({
+      db,
+      alertKey: `master:quota:3p-5h:${winKey}`,
+      kind: 'master.quota.limited',
+      title: `[${settings.boardTitle}] 主号 Claude/3P 5h 额度已触发限速`,
+      message: `主号${tierTag} Claude/3P 5h 额度已耗尽（${tp5h}%），周额度剩余 ${tpWk ?? '—'}%${cd ? `，${cd}` : ''}。`,
+      settings,
+      payload: { scope: 'master', pool: '3p-5h', remainingPct: tp5h, weeklyRemainingPct: tpWk },
+      now,
+      fetchFn,
+    });
+  }
+}
+
+async function maybeDetectUnattributedQuotaDrop({ db, prevMasterQuota, nextMasterQuota, settings, now, fetchFn }) {
+  if (!prevMasterQuota?.configured || !nextMasterQuota?.configured) return;
+  if (nextMasterQuota.source === 'manual') return;
+  const prevObs = Number(prevMasterQuota.observedAt || prevMasterQuota.updatedAt || 0);
+  const prevUpd = Number(prevMasterQuota.updatedAt || prevMasterQuota.observedAt || 0);
+  const nextObs = Number(nextMasterQuota.observedAt || nextMasterQuota.updatedAt || 0);
+  if (!prevObs || !nextObs || nextObs <= prevObs) return;
+
+  const pools = [
+    { key: 'gemini', labelZh: 'Gemini 周额度', prev: prevMasterQuota.gemini, next: nextMasterQuota.gemini },
+    { key: 'thirdParty', labelZh: 'Claude/3P 周额度', prev: prevMasterQuota.thirdParty, next: nextMasterQuota.thirdParty },
+  ];
+
+  const droppedPools = [];
+  for (const p of pools) {
+    const prevPct = p.prev?.weeklyPct;
+    const nextPct = p.next?.weeklyPct;
+    if (prevPct === null || prevPct === undefined || nextPct === null || nextPct === undefined) continue;
+    const dropPct = Math.round((Number(prevPct) - Number(nextPct)) * 10) / 10;
+    if (dropPct < 10) continue;
+
+    const prevResetAt = p.prev?.weeklyResetAt ? Number(p.prev.weeklyResetAt) : null;
+    const nextResetAt = p.next?.weeklyResetAt ? Number(p.next.weeklyResetAt) : null;
+    const sameCycle =
+      (prevResetAt && nextResetAt && Math.abs(prevResetAt - nextResetAt) <= 15 * 60_000) ||
+      (Number(prevPct) >= 99.5 && !prevResetAt && nextResetAt && nextResetAt > now);
+    if (!sameCycle) continue;
+
+    droppedPools.push({
+      key: p.key,
+      labelZh: p.labelZh,
+      prevPct: Number(prevPct),
+      nextPct: Number(nextPct),
+      dropPct,
+      resetAt: nextResetAt || prevResetAt || Math.floor(now / (24 * 3_600_000)),
+    });
+  }
+  if (droppedPools.length === 0) return;
+
+  const windowStart = Math.min(prevObs, prevUpd || prevObs);
+  const activity = await db.get(
+    'SELECT COUNT(*) AS cnt FROM usage_buckets WHERE updated_at > ? AND updated_at != ?',
+    [windowStart, prevUpd || prevObs],
+  );
+  if (Number(activity?.cnt || 0) > 0) return;
+
+  const members = await db.all(
+    'SELECT id, name, last_seen_at, last_account_status FROM members WHERE active = 1',
+  );
+  const offlineNames = (members || [])
+    .filter((m) => !m.last_seen_at || Number(m.last_seen_at) < prevObs)
+    .map((m) => m.name);
+  const mismatchNames = (members || [])
+    .filter((m) => m.last_account_status === 'mismatch')
+    .map((m) => m.name);
+
+  const suspectParts = [];
+  if (offlineNames.length) suspectParts.push(`期间未同步：${offlineNames.join(', ')}`);
+  if (mismatchNames.length) suspectParts.push(`账号不匹配暂停：${mismatchNames.join(', ')}`);
+  const suspectNote = suspectParts.length ? `（${suspectParts.join('；')}）` : '（全员均无新增用量上报）';
+
+  for (const dp of droppedPools) {
+    const poolDeviceId = `pool:${dp.key}`;
+    const recentEv = await db.get(
+      `SELECT id FROM integrity_events WHERE member_id = '__family__' AND device_id = ? AND kind = 'quota.unattributed' AND detected_at >= ? LIMIT 1`,
+      [poolDeviceId, now - 60 * 60_000],
+    );
+    const summary = `共享${dp.labelZh}由 ${dp.prevPct}% 骤降至 ${dp.nextPct}%（-${dp.dropPct}%），但同窗口无任何成员用量上报${suspectNote}`;
+    if (!recentEv) {
+      await db.run(
+        'INSERT INTO integrity_events (id, member_id, member_name, device_id, kind, severity, summary, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        [randomId('int'), '__family__', '共享订阅池', poolDeviceId, 'quota.unattributed', 'warn', summary.slice(0, 400), now],
+      );
+    }
+    const bucketBand = Math.floor(dp.nextPct / 10);
+    await sendDedupedAlert({
+      db,
+      alertKey: `quota:unattributed:${dp.key}:${dp.resetAt}:${bucketBand}`,
+      kind: 'quota.unattributed',
+      title: `[${settings.boardTitle}] 检测到未归因订阅额度消耗`,
+      message: summary,
+      settings,
+      payload: {
+        pool: dp.key,
+        prevPct: dp.prevPct,
+        nextPct: dp.nextPct,
+        dropPct: dp.dropPct,
+        offlineMembers: offlineNames,
+        mismatchMembers: mismatchNames,
+      },
+      now,
+      fetchFn,
+    });
+  }
+}
+
+async function maybeAlertMemberQuotaThresholds({
+  db,
+  todayBoard,
+  targetMembers,
+  settings,
+  dateKey,
+  weekKey,
+  now,
+  fetchFn,
+}) {
+  const isSubQuotaMode = todayBoard.summary.quotaMode === 'subscription';
+  for (const tm of targetMembers || []) {
+    if (!tm || (tm.quotaStatus !== 'over' && tm.quotaStatus !== 'warn')) continue;
+    if (!(isSubQuotaMode || Number(settings.poolTotalCredits) > 0 || !tm.isAutoQuota)) continue;
+    const isOver = tm.quotaStatus === 'over';
+    let modeLabel = `组内实际占比 ${tm.sharePct}%（分配份额 ${tm.quotaPct}%，相对进度 ${tm.quotaUsedPct}%）`;
+    let alertKey = `quota:today:${tm.id}:${dateKey}:${tm.quotaStatus}`;
+    let alertPrefix = '今日';
+    if (todayBoard.summary.quotaMode === 'pool') {
+      modeLabel = `已用个人池份额 ${tm.quotaUsedPct}%（占总池 ${tm.poolUsedPct}% / 分配份额 ${tm.quotaPct}%）`;
+    } else if (isSubQuotaMode) {
+      const limPool = tm.limitingQuotaPool || 'gemini';
+      const poolLabel = limPool === 'thirdParty' ? 'Claude/3P 周额度' : 'Gemini 周额度';
+      const poolResetAt = todayBoard.summary.subscriptionPools?.[limPool]?.resetAt || weekKey;
+      alertKey = `quota:sub:${limPool}:${tm.id}:${poolResetAt}:${tm.quotaStatus}`;
+      alertPrefix = `本轮${poolLabel}`;
+      modeLabel = `已用个人限额 ${tm.quotaUsedPct}%（占总池 ${tm.poolUsedPct}% / 分配份额 ${tm.quotaPct}%）`;
+    }
+    await sendDedupedAlert({
+      db,
+      alertKey,
+      kind: isSubQuotaMode ? `quota.subscription.${tm.quotaStatus}` : `quota.today.${tm.quotaStatus}`,
+      title: `[${settings.boardTitle}] 家庭成员配额比例${isOver ? '超出' : '预警'}`,
+      message: `${tm.name} ${alertPrefix}${modeLabel}`,
+      settings,
+      payload: { memberName: tm.name, quotaMode: todayBoard.summary.quotaMode, ...tm },
       now,
       fetchFn,
     });
@@ -352,7 +533,7 @@ const UPSERT_BUCKET_SQL = `INSERT INTO usage_buckets
    cache_read_tokens = MAX(usage_buckets.cache_read_tokens, excluded.cache_read_tokens),
    thinking_tokens = MAX(usage_buckets.thinking_tokens, excluded.thinking_tokens),
    steps = MAX(usage_buckets.steps, excluded.steps),
-   est_usd = excluded.est_usd,
+   est_usd = MAX(usage_buckets.est_usd, excluded.est_usd),
    updated_at = excluded.updated_at
  WHERE
    excluded.input_tokens > usage_buckets.input_tokens OR
@@ -966,37 +1147,58 @@ export function createApp({
             : 'unknown';
         const effectiveRawBuckets = accountStatus === 'mismatch' ? [] : buckets;
 
+        const settings = await loadSettings(db, envDefaults);
+
         // Enforce per-member active device ceiling to prevent random deviceId storage flooding
         const knownDevicesRows = await db.all(
           `SELECT DISTINCT device_id FROM (
              SELECT device_id FROM device_odometers WHERE member_id = ?
              UNION
              SELECT device_id FROM usage_buckets WHERE member_id = ?
+             UNION
+             SELECT device_id FROM member_devices WHERE member_id = ?
            )`,
-          [member.id, member.id],
+          [member.id, member.id, member.id],
         );
         const knownDevices = new Set((knownDevicesRows || []).map((r) => r.device_id));
         if (!knownDevices.has(deviceId) && knownDevices.size >= MAX_DEVICES_PER_MEMBER) {
-          await db.run(
-            'INSERT INTO integrity_events (id, member_id, member_name, device_id, kind, severity, summary, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-            [
-              randomId('int'),
-              member.id,
-              member.name,
-              deviceId,
-              'device.limit',
-              'high',
-              `${member.name} 试图绑定超出上限的新设备（已达 ${MAX_DEVICES_PER_MEMBER} 台上限），已拒绝同步`,
-              now,
-            ],
+          const recentDevLimit = await db.get(
+            `SELECT id FROM integrity_events WHERE member_id = ? AND device_id = ? AND kind = 'device.limit' AND detected_at >= ? LIMIT 1`,
+            [member.id, deviceId, now - 30 * 60_000],
           );
+          if (!recentDevLimit) {
+            await db.run(
+              'INSERT INTO integrity_events (id, member_id, member_name, device_id, kind, severity, summary, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+              [
+                randomId('int'),
+                member.id,
+                member.name,
+                deviceId,
+                'device.limit',
+                'high',
+                `${member.name} 试图绑定超出上限的新设备（已达 ${MAX_DEVICES_PER_MEMBER} 台上限），已拒绝同步`,
+                now,
+              ],
+            );
+          }
+          const devDayKey = getPeriodWindow('today', { now, timezoneOffsetMin: settings.timezoneOffsetMin }).dateKey;
+          await sendDedupedAlert({
+            db,
+            alertKey: `device:limit:${member.id}:${devDayKey}`,
+            kind: 'integrity.device_limit',
+            title: `[${settings.boardTitle}] 成员设备数超出上限（已拦截）`,
+            message: `${member.name} 试图绑定的新设备已超出每人 ${MAX_DEVICES_PER_MEMBER} 台上限，服务端已拒绝该设备同步。`,
+            settings,
+            payload: { memberName: member.name, deviceId, maxDevices: MAX_DEVICES_PER_MEMBER },
+            now,
+            fetchFn,
+          });
           return jsonRes(
             { error: `Device limit reached for member (max ${MAX_DEVICES_PER_MEMBER}). Ask your manager to rotate your invite if you switched devices.` },
             429,
           );
         }
 
-        const settings = await loadSettings(db, envDefaults);
         const maxAllowedTs = now + 24 * 60 * 60 * 1000;
         const minAllowedTs = now - 400 * 24 * 60 * 60 * 1000;
         const normalizedBuckets = [];
@@ -1052,7 +1254,7 @@ export function createApp({
         // Check existing buckets for monotonic rollback attempts (1 SELECT covering the sync range)
         if (normalizedBuckets.length > 0) {
           const existingRows = await db.all(
-            'SELECT bucket_hour_ms, source, model, input_tokens, output_tokens, cache_read_tokens, steps, est_usd FROM usage_buckets WHERE member_id = ? AND device_id = ? AND bucket_hour_ms >= ? AND bucket_hour_ms <= ?',
+            'SELECT bucket_hour_ms, source, model, input_tokens, output_tokens, cache_read_tokens, thinking_tokens, steps, est_usd FROM usage_buckets WHERE member_id = ? AND device_id = ? AND bucket_hour_ms >= ? AND bucket_hour_ms <= ?',
             [member.id, deviceId, minHour, maxHour],
           );
           const existingMap = new Map();
@@ -1067,7 +1269,8 @@ export function createApp({
               const inDrop = nb.inputTokens < Number(ex.input_tokens || 0);
               const outDrop = nb.outputTokens < Number(ex.output_tokens || 0);
               const cacheDrop = nb.cacheReadTokens < Number(ex.cache_read_tokens || 0);
-              if (stepDrop || inDrop || outDrop || cacheDrop) {
+              const thinkingDrop = nb.thinkingTokens < Number(ex.thinking_tokens || 0);
+              if (stepDrop || inDrop || outDrop || cacheDrop || thinkingDrop) {
                 const prevUsd = estimateUsageUsd({
                   model: nb.model,
                   input: Number(ex.input_tokens || 0),
@@ -1116,16 +1319,24 @@ export function createApp({
           const allTimeSteps = Math.max(0, Math.floor(Number(body.odometer.allTimeSteps) || 0));
           const allTimeTokens = Math.max(0, Math.floor(Number(body.odometer.allTimeTokens) || 0));
           const prevOdo = await db.get(
-            'SELECT max_db_files, max_all_time_steps, max_all_time_tokens FROM device_odometers WHERE member_id = ? AND device_id = ?',
+            'SELECT max_db_files, max_all_time_steps, max_all_time_tokens, last_db_files, last_all_time_steps, last_all_time_tokens FROM device_odometers WHERE member_id = ? AND device_id = ?',
             [member.id, deviceId],
           );
 
           if (prevOdo) {
+            const prevLastDb = Number(prevOdo.last_db_files ?? prevOdo.max_db_files ?? 0);
+            const prevLastSteps = Number(prevOdo.last_all_time_steps ?? prevOdo.max_all_time_steps ?? 0);
+            const prevLastTokens = Number(prevOdo.last_all_time_tokens ?? prevOdo.max_all_time_tokens ?? 0);
             const dbDrop = Number(prevOdo.max_db_files || 0) - dbFiles;
             const stepDrop = Number(prevOdo.max_all_time_steps || 0) - allTimeSteps;
             const tokenDrop = Number(prevOdo.max_all_time_tokens || 0) - allTimeTokens;
-            if ((dbDrop >= 1 && stepDrop >= 5) || tokenDrop >= 100_000) {
-              odometerShrinkSummary = `${member.name} 本机对话统计异常回退（DB 数 ${prevOdo.max_db_files} -> ${dbFiles}，历史轮次 ${prevOdo.max_all_time_steps} -> ${allTimeSteps}），疑似清理或删改本地数据库`;
+            const freshDbDrop = prevLastDb - dbFiles;
+            const freshStepDrop = prevLastSteps - allTimeSteps;
+            const freshTokenDrop = prevLastTokens - allTimeTokens;
+            const belowMax = (dbDrop >= 1 && stepDrop >= 5) || tokenDrop >= 100_000;
+            const droppedAgain = (freshDbDrop >= 1 && freshStepDrop >= 5) || freshTokenDrop >= 100_000;
+            if (belowMax && droppedAgain) {
+              odometerShrinkSummary = `${member.name} 本机对话统计异常回退（DB 数 ${prevLastDb} -> ${dbFiles}，历史轮次 ${prevLastSteps} -> ${allTimeSteps}），疑似清理或删改本地数据库`;
             }
           }
 
@@ -1149,12 +1360,18 @@ export function createApp({
         // Log integrity events (stored server-side, never overwritable by client)
         const integrityBlockedCount = rollbackFindings.length;
         if (rollbackFindings.length > 0) {
-          const sample = rollbackFindings[0];
-          const summary = `${member.name} 上报数据低于服务端高水位（如 ${sample.model} $${sample.prevUsd.toFixed(2)} -> $${sample.nextUsd.toFixed(2)}，共 ${rollbackFindings.length} 桶），已强制锁定原高水位未回退`;
-          writeStmts.push({
-            sql: 'INSERT INTO integrity_events (id, member_id, member_name, device_id, kind, severity, summary, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-            params: [randomId('int'), member.id, member.name, deviceId, 'bucket.rollback', 'high', summary.slice(0, 400), now],
-          });
+          const recentRollback = await db.get(
+            `SELECT id FROM integrity_events WHERE member_id = ? AND device_id = ? AND kind = 'bucket.rollback' AND detected_at >= ? LIMIT 1`,
+            [member.id, deviceId, now - 30 * 60_000],
+          );
+          if (!recentRollback) {
+            const sample = rollbackFindings[0];
+            const summary = `${member.name} 上报数据低于服务端高水位（如 ${sample.model} $${sample.prevUsd.toFixed(2)} -> $${sample.nextUsd.toFixed(2)}，共 ${rollbackFindings.length} 桶），已强制锁定原高水位未回退`;
+            writeStmts.push({
+              sql: 'INSERT INTO integrity_events (id, member_id, member_name, device_id, kind, severity, summary, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+              params: [randomId('int'), member.id, member.name, deviceId, 'bucket.rollback', 'high', summary.slice(0, 400), now],
+            });
+          }
         }
         if (odometerShrinkSummary) {
           writeStmts.push({
@@ -1228,11 +1445,20 @@ export function createApp({
           }
         }
 
+        const prevMasterQuota = masterQuotaUpdated ? await loadMasterSubscriptionQuota(db, now) : null;
         await runBatchedWrites(db, writeStmts);
         const accepted = normalizedBuckets.length;
 
         const masterSubscriptionQuota = await loadMasterSubscriptionQuota(db, now);
         if (masterQuotaUpdated) {
+          await maybeDetectUnattributedQuotaDrop({
+            db,
+            prevMasterQuota,
+            nextMasterQuota: masterSubscriptionQuota,
+            settings,
+            now,
+            fetchFn,
+          });
           await maybeAlertLowMasterQuota({ db, masterQuota: masterSubscriptionQuota, settings, now, fetchFn });
         }
 
@@ -1318,38 +1544,24 @@ export function createApp({
         const todayMember = (todayBoard.members || []).find((m) => m.id === member.id) || null;
 
         // Fire deduped percentage-quota alert when subscription / pool / custom quota triggers warn or over
+        // In subscription mode, when a fresh quota snapshot arrives, evaluate all active members so idle
+        // members pushed over their weekly share are alerted immediately without waiting for their own sync.
         const isSubQuotaMode = todayBoard.summary.quotaMode === 'subscription';
-        if (
-          todayMember &&
-          (todayMember.quotaStatus === 'over' || todayMember.quotaStatus === 'warn') &&
-          (isSubQuotaMode || Number(settings.poolTotalCredits) > 0 || (member.quota_pct !== null && member.quota_pct !== undefined))
-        ) {
-          const isOver = todayMember.quotaStatus === 'over';
-          let modeLabel = `组内实际占比 ${todayMember.sharePct}%（分配份额 ${todayMember.quotaPct}%，相对进度 ${todayMember.quotaUsedPct}%）`;
-          let alertKey = `quota:today:${member.id}:${capSnap.dateKey}:${todayMember.quotaStatus}`;
-          let alertPrefix = '今日';
-          if (todayBoard.summary.quotaMode === 'pool') {
-            modeLabel = `已用个人池份额 ${todayMember.quotaUsedPct}%（占总池 ${todayMember.poolUsedPct}% / 分配份额 ${todayMember.quotaPct}%）`;
-          } else if (isSubQuotaMode) {
-            const limPool = todayMember.limitingQuotaPool || 'gemini';
-            const poolLabel = limPool === 'thirdParty' ? 'Claude/3P 周额度' : 'Gemini 周额度';
-            const poolResetAt = todayBoard.summary.subscriptionPools?.[limPool]?.resetAt || capSnap.weekKey;
-            alertKey = `quota:sub:${limPool}:${member.id}:${poolResetAt}:${todayMember.quotaStatus}`;
-            alertPrefix = `本轮${poolLabel}`;
-            modeLabel = `已用个人限额 ${todayMember.quotaUsedPct}%（占总池 ${todayMember.poolUsedPct}% / 分配份额 ${todayMember.quotaPct}%）`;
-          }
-          await sendDedupedAlert({
-            db,
-            alertKey,
-            kind: isSubQuotaMode ? `quota.subscription.${todayMember.quotaStatus}` : `quota.today.${todayMember.quotaStatus}`,
-            title: `[${settings.boardTitle}] 家庭成员配额比例${isOver ? '超出' : '预警'}`,
-            message: `${member.name} ${alertPrefix}${modeLabel}`,
-            settings,
-            payload: { memberName: member.name, quotaMode: todayBoard.summary.quotaMode, ...todayMember },
-            now,
-            fetchFn,
-          });
-        }
+        const quotaAlertTargets = isSubQuotaMode && masterQuotaUpdated
+          ? (todayBoard.members || [])
+          : todayMember
+            ? [todayMember]
+            : [];
+        await maybeAlertMemberQuotaThresholds({
+          db,
+          todayBoard,
+          targetMembers: quotaAlertTargets,
+          settings,
+          dateKey: capSnap.dateKey,
+          weekKey: capSnap.weekKey,
+          now,
+          fetchFn,
+        });
 
         return jsonRes({
           ok: true,
@@ -1774,13 +1986,39 @@ export function createApp({
             ...norm,
             accountLabel: norm.accountLabel || mgr?.email_address || mgr?.email_hint || mgr?.name || '',
           };
+          const prevMasterQuota = await loadMasterSubscriptionQuota(db, now);
           await db.run(
             UPSERT_SUBSCRIPTION_QUOTA_SQL,
             buildSubscriptionQuotaParams('master', mgr?.id || null, normWithLabel, now),
           );
           const settings = await loadSettings(db, envDefaults);
           const masterSubscriptionQuota = await loadMasterSubscriptionQuota(db, now);
+          await maybeDetectUnattributedQuotaDrop({
+            db,
+            prevMasterQuota,
+            nextMasterQuota: masterSubscriptionQuota,
+            settings,
+            now,
+            fetchFn,
+          });
           await maybeAlertLowMasterQuota({ db, masterQuota: masterSubscriptionQuota, settings, now, fetchFn });
+          if (masterSubscriptionQuota?.configured) {
+            const todayBoard = await buildBoardPayload(db, { period: 'today', envDefaults, now });
+            if (todayBoard.summary.quotaMode === 'subscription') {
+              const dayWin = getPeriodWindow('today', { now, timezoneOffsetMin: settings.timezoneOffsetMin });
+              const weekWin = getPeriodWindow('7d', { now, timezoneOffsetMin: settings.timezoneOffsetMin });
+              await maybeAlertMemberQuotaThresholds({
+                db,
+                todayBoard,
+                targetMembers: todayBoard.members || [],
+                settings,
+                dateKey: dayWin.dateKey,
+                weekKey: weekWin.dateKey,
+                now,
+                fetchFn,
+              });
+            }
+          }
           return adminJsonRes({ ok: true, masterSubscriptionQuota });
         }
 

@@ -2034,3 +2034,472 @@ test('dashboard UI renders valid inline script, defined CSS tokens, and no unnec
   assert.match(html, /--danger-soft:/, 'light/dark theme tokens must define --danger-soft');
   assert.match(html, /\.row-2\s*\{[^}]*align-items:\s*start/, '.row-2 form grids should top-align labels');
 });
+
+test('quota sync hardening: stale/partial upsert guard, fresh equal-% confirmation clears stale, 5h & cross-member alerts, ghost-drop detection, anti-tamper dedup, and webhook response verification', async () => {
+  const { dispatchWebhook, sendDedupedAlert } = await import('../packages/server-core/src/webhooks.mjs');
+  const { hashEmailSha256 } = await import('../packages/core/src/index.mjs');
+
+  // 1. Webhook platform HTTP-200 JSON error detection (Feishu, DingTalk, WeCom, Telegram)
+  const feishuErr = await dispatchWebhook({
+    url: 'https://open.feishu.cn/open-apis/bot/v2/hook/abc',
+    title: 'T',
+    message: 'M',
+    fetchFn: async () => new Response(JSON.stringify({ code: 19024, msg: 'Key Words Not Found' }), { status: 200 }),
+  });
+  assert.equal(feishuErr.sent, false);
+  assert.match(feishuErr.error, /19024/);
+
+  const dingErr = await dispatchWebhook({
+    url: 'https://oapi.dingtalk.com/robot/send?access_token=abc',
+    title: 'T',
+    message: 'M',
+    fetchFn: async () => new Response(JSON.stringify({ errcode: 310000, errmsg: 'keywords not in content' }), { status: 200 }),
+  });
+  assert.equal(dingErr.sent, false);
+  assert.match(dingErr.error, /310000/);
+
+  const wecomErr = await dispatchWebhook({
+    url: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abc',
+    title: 'T',
+    message: 'M',
+    fetchFn: async () => new Response(JSON.stringify({ errcode: 93000, errmsg: 'invalid webhook url' }), { status: 200 }),
+  });
+  assert.equal(wecomErr.sent, false);
+  assert.match(wecomErr.error, /93000/);
+
+  const tgErr = await dispatchWebhook({
+    url: 'https://api.telegram.org/bot123/sendMessage',
+    title: 'T',
+    message: 'M',
+    fetchFn: async () => new Response(JSON.stringify({ ok: false, error_code: 400, description: 'chat not found' }), { status: 200 }),
+  });
+  assert.equal(tgErr.sent, false);
+  assert.match(tgErr.error, /chat not found/);
+
+  // 2. End-to-end server hardening tests
+  const db = createSqliteAdapter(':memory:');
+  const webhooks = [];
+  let failWebhook = true;
+  const mockFetch = async (url, opts) => {
+    const parsed = JSON.parse(opts.body);
+    if (failWebhook) {
+      return new Response(JSON.stringify({ code: 19024, msg: 'temporary failure' }), { status: 200 });
+    }
+    webhooks.push({ url, body: parsed });
+    return new Response(JSON.stringify({ code: 0, msg: 'ok' }), { status: 200 });
+  };
+
+  let now = Date.UTC(2026, 11, 2, 10, 0, 0);
+  const app = createApp({
+    db,
+    adminKey: 'hardening-admin-key',
+    publicBaseUrl: 'https://hardening.example.com',
+    fetchFn: mockFetch,
+    nowFn: () => now,
+  });
+  const adminHeaders = { 'X-Admin-Key': 'hardening-admin-key' };
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://hardening.example.com${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+
+  await req('/api/admin/settings', {
+    method: 'PATCH',
+    headers: adminHeaders,
+    body: {
+      boardTitle: 'Hardening Group',
+      webhookUrl: 'https://open.feishu.cn/open-apis/bot/v2/hook/hardening',
+    },
+  });
+
+  // 2a. sendDedupedAlert does NOT burn alert_log on failed webhook, then succeeds & dedupes on retry
+  const failedAlert = await sendDedupedAlert({
+    db,
+    alertKey: 'retry:test:1',
+    kind: 'test.retry',
+    title: 'Retry Test',
+    message: 'First attempt fails',
+    settings: { webhookUrl: 'https://open.feishu.cn/open-apis/bot/v2/hook/hardening', webhookType: 'feishu' },
+    now,
+    fetchFn: mockFetch,
+  });
+  assert.equal(failedAlert.sent, false);
+  assert.equal(failedAlert.logged, false);
+
+  failWebhook = false;
+  const recoveredAlert = await sendDedupedAlert({
+    db,
+    alertKey: 'retry:test:1',
+    kind: 'test.retry',
+    title: 'Retry Test',
+    message: 'Second attempt succeeds',
+    settings: { webhookUrl: 'https://open.feishu.cn/open-apis/bot/v2/hook/hardening', webhookType: 'feishu' },
+    now,
+    fetchFn: mockFetch,
+  });
+  assert.equal(recoveredAlert.sent, true);
+  assert.equal(recoveredAlert.logged, true);
+  assert.equal(webhooks.length, 1);
+
+  const dedupedAlert = await sendDedupedAlert({
+    db,
+    alertKey: 'retry:test:1',
+    kind: 'test.retry',
+    title: 'Retry Test',
+    message: 'Third attempt is deduped',
+    settings: { webhookUrl: 'https://open.feishu.cn/open-apis/bot/v2/hook/hardening', webhookType: 'feishu' },
+    now,
+    fetchFn: mockFetch,
+  });
+  assert.equal(dedupedAlert.deduped, true);
+  assert.equal(webhooks.length, 1);
+  webhooks.length = 0;
+
+  // Create Manager + Verified Member Alice + Verified Member Bob
+  const mgr = await (
+    await req('/api/admin/members', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: { name: 'Master', role: 'manager', email: 'master@gmail.com', quotaPct: 40 },
+    })
+  ).json();
+  const alice = await (
+    await req('/api/admin/members', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: { name: 'Alice', role: 'member', email: 'alice@gmail.com', quotaPct: 30 },
+    })
+  ).json();
+  const bob = await (
+    await req('/api/admin/members', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: { name: 'Bob', role: 'member', email: 'bob@gmail.com', quotaPct: 30 },
+    })
+  ).json();
+
+  const mgrHash = hashEmailSha256('master@gmail.com');
+  const aliceHash = hashEmailSha256('alice@gmail.com');
+  const bobHash = hashEmailSha256('bob@gmail.com');
+  const reset5h = now + 4 * 3_600_000;
+  const resetWk = now + 5 * 86_400_000;
+
+  // 2b. Master uploads full quota; stale older snapshot MUST NOT overwrite; partial snapshot preserves omitted 3P pool
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${mgr.token}` },
+    body: {
+      deviceId: 'mgr_dev',
+      account: { emailHash: mgrHash, source: 'cli-token' },
+      buckets: [],
+      subscriptionQuota: {
+        emailHash: mgrHash,
+        planTier: 'Google AI Pro',
+        observedAt: now + 365 * 86_400_000, // future clock skew must be clamped to <= now + 5m
+        buckets: {
+          'gemini-5h': { remainingFraction: 0.7, resetTime: new Date(reset5h).toISOString() },
+          'gemini-weekly': { remainingFraction: 0.95, resetTime: new Date(resetWk).toISOString() },
+          '3p-5h': { remainingFraction: 0.9, resetTime: new Date(reset5h).toISOString() },
+          '3p-weekly': { remainingFraction: 0.8, resetTime: new Date(resetWk).toISOString() },
+        },
+      },
+    },
+  });
+  let board = await (await req('/api/board?period=today')).json();
+  assert.ok(board.masterSubscriptionQuota.observedAt <= now + 5 * 60_000, 'future observedAt must be clamped');
+  assert.equal(board.masterSubscriptionQuota.gemini.weeklyPct, 95);
+  assert.equal(board.masterSubscriptionQuota.thirdParty.weeklyPct, 80);
+
+  // Stale older snapshot (observedAt = now - 60m) must be ignored by WHERE guard
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${mgr.token}` },
+    body: {
+      deviceId: 'mgr_dev',
+      account: { emailHash: mgrHash, source: 'cli-token' },
+      buckets: [],
+      subscriptionQuota: {
+        emailHash: mgrHash,
+        planTier: 'Google AI Pro',
+        observedAt: now - 60 * 60_000,
+        buckets: {
+          'gemini-5h': { remainingFraction: 1 },
+          'gemini-weekly': { remainingFraction: 1 },
+        },
+      },
+    },
+  });
+  board = await (await req('/api/board?period=today')).json();
+  assert.equal(board.masterSubscriptionQuota.gemini.weeklyPct, 95);
+
+  // Partial newer update (only gemini pools, no 3P) preserves existing 3P pool via COALESCE
+  now += 10 * 60_000;
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${mgr.token}` },
+    body: {
+      deviceId: 'mgr_dev',
+      account: { emailHash: mgrHash, source: 'cli-token' },
+      buckets: [],
+      subscriptionQuota: {
+        emailHash: mgrHash,
+        planTier: 'Google AI Pro',
+        observedAt: now,
+        buckets: {
+          'gemini-5h': { remainingFraction: 0.65, resetTime: new Date(reset5h).toISOString() },
+          'gemini-weekly': { remainingFraction: 0.92, resetTime: new Date(resetWk).toISOString() },
+        },
+      },
+    },
+  });
+  board = await (await req('/api/board?period=today')).json();
+  assert.equal(board.masterSubscriptionQuota.gemini.fiveHourPct, 65);
+  assert.equal(board.masterSubscriptionQuota.gemini.weeklyPct, 92);
+  assert.equal(board.masterSubscriptionQuota.thirdParty.weeklyPct, 80, 'omitted 3P pool must be preserved');
+
+  // 2c. Master goes idle for >2h (becomes stale), then Alice confirms exact same 65%/92% -> clears stale!
+  now += 130 * 60_000;
+  board = await (await req('/api/board?period=today')).json();
+  assert.equal(board.masterSubscriptionQuota.stale, true);
+
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${alice.token}` },
+    body: {
+      deviceId: 'alice_dev',
+      account: { emailHash: aliceHash, source: 'cli-token' },
+      buckets: [],
+      subscriptionQuota: {
+        emailHash: aliceHash,
+        planTier: 'Google AI Pro',
+        observedAt: now,
+        buckets: {
+          'gemini-5h': { remainingFraction: 0.65, resetTime: new Date(reset5h).toISOString() },
+          'gemini-weekly': { remainingFraction: 0.92, resetTime: new Date(resetWk).toISOString() },
+          '3p-5h': { remainingFraction: 0.9, resetTime: new Date(reset5h).toISOString() },
+          '3p-weekly': { remainingFraction: 0.8, resetTime: new Date(resetWk).toISOString() },
+        },
+      },
+    },
+  });
+  board = await (await req('/api/board?period=today')).json();
+  assert.equal(board.masterSubscriptionQuota.stale, false, 'fresh equal-% confirmation from verified member must clear stale');
+  assert.equal(board.masterSubscriptionQuota.observedAt, now);
+
+  // 2d. Ghost consumption detection: Gemini weekly drops 92% -> 80% (-12%) in same cycle with ZERO usage_buckets reported!
+  now += 15 * 60_000;
+  webhooks.length = 0;
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${mgr.token}` },
+    body: {
+      deviceId: 'mgr_dev',
+      account: { emailHash: mgrHash, source: 'cli-token' },
+      buckets: [],
+      subscriptionQuota: {
+        emailHash: mgrHash,
+        planTier: 'Google AI Pro',
+        observedAt: now,
+        buckets: {
+          'gemini-5h': { remainingFraction: 0, resetTime: new Date(reset5h).toISOString() },
+          'gemini-weekly': { remainingFraction: 0.8, resetTime: new Date(resetWk).toISOString() },
+        },
+      },
+    },
+  });
+  const ovAfterGhost = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  assert.ok(
+    ovAfterGhost.integrityEvents.some((e) => e.kind === 'quota.unattributed'),
+    'expected quota.unattributed integrity event when weekly drops >=10% with zero usage buckets',
+  );
+  // Both ghost-drop alert AND Gemini 5h rate-limit alert (0%) should have fired!
+  assert.ok(
+    webhooks.some((w) => w.body.content.text.includes('未归因订阅额度消耗')),
+    'expected unattributed quota drop webhook',
+  );
+  assert.ok(
+    webhooks.some((w) => w.body.content.text.includes('Gemini 5h 额度已触发限速')),
+    'expected 5h rate-limit webhook when gemini-5h hits 0%',
+  );
+
+  // 2e. Cross-member subscription quota alert:
+  // While 3p-weekly is at 80% (20% used, <30% share), Alice logs 60% of 3P usage (20%/30% = 66.7% ok even before Bob syncs!)
+  // and Bob logs 40% (12%/30% ok, 8%/30% ok). Neither triggers an alert yet.
+  // Then Master syncs 3p-weekly dropping to 40% (60% used) ->
+  // idle members Alice (36%/30% = 120% -> over) and Bob (24%/30% = 80% -> warn) MUST be alerted immediately!
+  now += 5 * 60_000;
+  webhooks.length = 0;
+  const hourMs = Math.floor(now / 3_600_000) * 3_600_000;
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${alice.token}` },
+    body: {
+      deviceId: 'alice_dev',
+      account: { emailHash: aliceHash, source: 'cli-token' },
+      buckets: [
+        {
+          hourMs,
+          source: 'cli',
+          model: 'Claude Opus 5.5',
+          inputTokens: 60_000,
+          outputTokens: 12_000,
+          cacheReadTokens: 0,
+          thinkingTokens: 100_000,
+          steps: 20,
+        },
+      ],
+      odometer: { dbFiles: 10, allTimeSteps: 100, allTimeTokens: 2_000_000 },
+    },
+  });
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob.token}` },
+    body: {
+      deviceId: 'bob_dev',
+      account: { emailHash: bobHash, source: 'cli-token' },
+      buckets: [
+        {
+          hourMs,
+          source: 'cli',
+          model: 'Claude Opus 5.5',
+          inputTokens: 40_000,
+          outputTokens: 8_000,
+          cacheReadTokens: 0,
+          thinkingTokens: 0,
+          steps: 10,
+        },
+      ],
+    },
+  });
+  assert.equal(webhooks.length, 0, 'neither Alice nor Bob should alert while 3P pool is only 20% used');
+
+  // Master syncs 3p-weekly remaining 40% (60% total pool used -> Alice 36%/30% over, Bob 24%/30% warn)
+  now += 2 * 60_000;
+  webhooks.length = 0;
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${mgr.token}` },
+    body: {
+      deviceId: 'mgr_dev',
+      account: { emailHash: mgrHash, source: 'cli-token' },
+      buckets: [],
+      subscriptionQuota: {
+        emailHash: mgrHash,
+        planTier: 'Google AI Pro',
+        observedAt: now,
+        buckets: {
+          '3p-5h': { remainingFraction: 0.2, resetTime: new Date(reset5h).toISOString() },
+          '3p-weekly': { remainingFraction: 0.4, resetTime: new Date(resetWk).toISOString() },
+        },
+      },
+    },
+  });
+  assert.ok(
+    webhooks.some((w) => w.body.content.text.includes('Alice') && w.body.content.text.includes('配额比例超出')),
+    'master quota update should immediately alert idle member Alice whose weekly share is exceeded',
+  );
+  assert.ok(
+    webhooks.some((w) => w.body.content.text.includes('Bob') && w.body.content.text.includes('配额比例预警')),
+    'master quota update should immediately alert idle member Bob whose weekly share entered warn',
+  );
+  // Note: because Alice/Bob reported usage buckets in the window, NO second quota.unattributed alert should fire!
+  assert.ok(
+    !webhooks.some((w) => w.body.content.text.includes('未归因')),
+    'attributed drop must NOT fire quota.unattributed alert',
+  );
+
+  // 2f. Anti-tamper dedup: thinkingTokens-only rollback caught + deduped within 30m; odometer.shrink fires once, not on recovery growth
+  now += 60_000;
+  const rb1 = await (
+    await req('/api/sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${alice.token}` },
+      body: {
+        deviceId: 'alice_dev',
+        account: { emailHash: aliceHash, source: 'cli-token' },
+        buckets: [
+          {
+            hourMs,
+            source: 'cli',
+            model: 'Claude Opus 5.5',
+            inputTokens: 60_000,
+            outputTokens: 12_000,
+            cacheReadTokens: 0,
+            thinkingTokens: 50_000, // dropped from 100_000 while all other fields unchanged!
+            steps: 20,
+          },
+        ],
+        odometer: { dbFiles: 2, allTimeSteps: 10, allTimeTokens: 100_000 }, // DB wipe!
+      },
+    })
+  ).json();
+  assert.equal(rb1.integrityBlocked, 1);
+
+  // Repeat sync 2m later with normal growth (below old max) and same lower thinkingTokens:
+  // rollback still blocked, but NO duplicate integrity_events flooded for either rollback or odometer.shrink!
+  now += 2 * 60_000;
+  const rb2 = await (
+    await req('/api/sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${alice.token}` },
+      body: {
+        deviceId: 'alice_dev',
+        account: { emailHash: aliceHash, source: 'cli-token' },
+        buckets: [
+          {
+            hourMs,
+            source: 'cli',
+            model: 'Claude Opus 5.5',
+            inputTokens: 60_000,
+            outputTokens: 12_000,
+            cacheReadTokens: 0,
+            thinkingTokens: 50_000,
+            steps: 20,
+          },
+        ],
+        odometer: { dbFiles: 3, allTimeSteps: 15, allTimeTokens: 150_000 }, // growing back -> not another wipe
+      },
+    })
+  ).json();
+  assert.equal(rb2.integrityBlocked, 1);
+
+  const ovTamper = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  const aliceRollbacks = ovTamper.integrityEvents.filter((e) => e.member_id === alice.member.id && e.kind === 'bucket.rollback');
+  const aliceShrinks = ovTamper.integrityEvents.filter((e) => e.member_id === alice.member.id && e.kind === 'odometer.shrink');
+  assert.equal(aliceRollbacks.length, 1, 'repeated rollback within 30m should be deduplicated in integrity_events');
+  assert.equal(aliceShrinks.length, 1, 'normal odometer growth after a wipe must not flood odometer.shrink');
+
+  // 2g. Device limit counts member_devices (even with zero buckets & zero odometer) and sends webhook alert
+  const carol = await (
+    await req('/api/admin/members', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: { name: 'Carol', role: 'member' },
+    })
+  ).json();
+  webhooks.length = 0;
+  for (let i = 1; i <= 8; i++) {
+    const r = await req('/api/sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${carol.token}` },
+      body: { deviceId: `carol_empty_dev_${i}`, buckets: [] },
+    });
+    assert.equal(r.status, 200);
+  }
+  const dev9 = await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${carol.token}` },
+    body: { deviceId: 'carol_empty_dev_9', buckets: [] },
+  });
+  assert.equal(dev9.status, 429);
+  assert.ok(
+    webhooks.some((w) => w.body.content.text.includes('Carol') && w.body.content.text.includes('设备数超出上限')),
+    '9th device attempt should trigger device limit webhook alert',
+  );
+
+  db.close();
+});

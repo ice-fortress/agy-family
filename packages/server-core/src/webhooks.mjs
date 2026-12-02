@@ -108,7 +108,56 @@ export async function dispatchWebhook({
       body: JSON.stringify(body),
       signal: controller.signal,
     });
-    return { sent: res.ok, status: res.status, type: resolvedType };
+    let rawText = '';
+    try {
+      if (typeof res.text === 'function') rawText = await res.text();
+    } catch {
+      rawText = '';
+    }
+    let parsed = null;
+    if (rawText && rawText.trim().startsWith('{')) {
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        parsed = null;
+      }
+    }
+    if (!res.ok) {
+      const errMsg = parsed?.msg || parsed?.errmsg || parsed?.description || parsed?.error || rawText.slice(0, 160) || `HTTP ${res.status}`;
+      return { sent: false, status: res.status, type: resolvedType, error: String(errMsg) };
+    }
+    if (parsed && typeof parsed === 'object') {
+      if (resolvedType === 'feishu') {
+        const code = parsed.code ?? parsed.StatusCode;
+        if (code !== undefined && Number(code) !== 0) {
+          return {
+            sent: false,
+            status: res.status,
+            type: resolvedType,
+            error: `Feishu error ${code}: ${parsed.msg || parsed.StatusMessage || 'rejected'}`,
+          };
+        }
+      } else if (resolvedType === 'dingtalk' || resolvedType === 'wecom') {
+        if (parsed.errcode !== undefined && Number(parsed.errcode) !== 0) {
+          return {
+            sent: false,
+            status: res.status,
+            type: resolvedType,
+            error: `${resolvedType} error ${parsed.errcode}: ${parsed.errmsg || 'rejected'}`,
+          };
+        }
+      } else if (resolvedType === 'telegram') {
+        if (parsed.ok === false) {
+          return {
+            sent: false,
+            status: res.status,
+            type: resolvedType,
+            error: `Telegram error ${parsed.error_code || ''}: ${parsed.description || 'rejected'}`.trim(),
+          };
+        }
+      }
+    }
+    return { sent: true, status: res.status, type: resolvedType };
   } catch (err) {
     return { sent: false, error: err?.message || String(err), type: resolvedType };
   } finally {
@@ -130,12 +179,11 @@ export async function sendDedupedAlert({
   const existing = await db.get('SELECT alert_key FROM alert_log WHERE alert_key = ?', [alertKey]);
   if (existing) return { deduped: true, sent: false };
 
-  await db.run(
-    'INSERT OR IGNORE INTO alert_log (alert_key, kind, summary, sent_at) VALUES (?, ?, ?, ?)',
-    [alertKey, kind, `${title} — ${message}`.slice(0, 400), now],
-  );
-
   if (!settings?.webhookUrl) {
+    await db.run(
+      'INSERT OR IGNORE INTO alert_log (alert_key, kind, summary, sent_at) VALUES (?, ?, ?, ?)',
+      [alertKey, kind, `${title} — ${message}`.slice(0, 400), now],
+    );
     return { deduped: false, sent: false, logged: true };
   }
 
@@ -147,5 +195,14 @@ export async function sendDedupedAlert({
     payload: { kind, ...payload },
     fetchFn,
   });
-  return { deduped: false, logged: true, ...res };
+
+  if (res.sent) {
+    await db.run(
+      'INSERT OR IGNORE INTO alert_log (alert_key, kind, summary, sent_at) VALUES (?, ?, ?, ?)',
+      [alertKey, kind, `${title} — ${message}`.slice(0, 400), now],
+    );
+    return { deduped: false, logged: true, ...res };
+  }
+
+  return { deduped: false, logged: false, ...res };
 }

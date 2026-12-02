@@ -8,9 +8,9 @@
 // Refresh uses the installed-app OAuth client id/secret (overridable via AGY_OAUTH_CLIENT_SECRET or local credential JSON).
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { hashEmailSha256, normalizeEmail, normalizeSha256Hex } from './account.mjs';
 import {
   ingestStatusLineQuotaPayload,
@@ -93,6 +93,11 @@ const DEFAULT_NODE_CLIENT = '10.3.0';
 const DEFAULT_GL_NODE = '22.21.1';
 const TOKEN_REFRESH_SKEW_MS = 60_000;
 const PERSONAL_QUOTA_SOURCE = 'cloud-code';
+const STATUSLINE_QUOTA_SOURCE = 'agy-family-statusline';
+export const MIN_AUTO_CLOUD_QUOTA_INTERVAL_MS = 15_000;
+const RATE_LIMIT_BACKOFF_MS = 120_000;
+const TRANSIENT_ERROR_BACKOFF_MS = 30_000;
+const RESET_EPOCH_SENTINEL_MS = 86_400_000;
 
 const BUCKET_ALIASES = Object.freeze({
   'gemini-5h': 'gemini-5h',
@@ -205,30 +210,44 @@ export function readLocalAntigravityCredential({
   env = process.env,
   execFileSyncFn = execFileSync,
   readKeyring = true,
+  expectedEmailHash = '',
 } = {}) {
+  const cleanExpected = normalizeSha256Hex(expectedEmailHash);
+  let fileFallback = null;
+
   // 1. Prefer the `agy` CLI / standalone fallback token file when present (keeps CLI members deterministic).
   const filePath = jetskiTokenPath(home);
   if (existsSync(filePath)) {
     try {
       const fromFile = parseAntigravityCredential(readFileSync(filePath, 'utf8'));
-      if (hasUsableToken(fromFile)) return fromFile;
+      if (hasUsableToken(fromFile)) {
+        if (!cleanExpected || fromFile.emailHash === cleanExpected) {
+          return fromFile;
+        }
+        // CLI token file belongs to a different account; check OS keychain for the Desktop IDE family account first.
+        fileFallback = fromFile;
+      }
     } catch {
       // Fall through to the OS keychain.
     }
   }
-  // 2. Fall back to the OS keychain so Desktop-IDE-only members (no token file) can still refresh quota.
+  // 2. Fall back to the OS keychain so Desktop-IDE-only members (or CLI/IDE split-account setups) can still refresh quota.
   if (readKeyring) {
     try {
       const secret = readAntigravitySystemCredentialSecret({ platform, env, execFileSyncFn });
       if (secret) {
         const fromKeyring = parseAntigravityCredential(secret);
-        if (hasUsableToken(fromKeyring)) return fromKeyring;
+        if (hasUsableToken(fromKeyring)) {
+          if (!fileFallback || (cleanExpected && fromKeyring.emailHash === cleanExpected)) {
+            return fromKeyring;
+          }
+        }
       }
     } catch {
       // No usable keychain credential.
     }
   }
-  return null;
+  return fileFallback;
 }
 
 export function selectCloudCodeBaseUrl({
@@ -310,7 +329,7 @@ function buildMetadata(platform, arch, projectId) {
     ideName: 'antigravity',
     ideType: 'ANTIGRAVITY',
     ideVersion: DEFAULT_IDE_VERSION,
-    pluginVersion: '0.6.24',
+    pluginVersion: '0.6.25',
     platform: platformEnum(osName, archName),
     updateChannel: 'stable',
     pluginType: 'GEMINI',
@@ -398,14 +417,80 @@ async function refreshAccessToken({ refreshToken, clientId, clientSecret, fetchF
   }
 }
 
+function cloudQuotaBackoffPath(home) {
+  return join(home, '.config', 'agy-family', 'cloud-quota-backoff.json');
+}
+
+function readCloudQuotaBackoff(home, now) {
+  try {
+    const fp = cloudQuotaBackoffPath(home);
+    if (!existsSync(fp)) return null;
+    const data = JSON.parse(readFileSync(fp, 'utf8'));
+    if (!data || typeof data !== 'object') return null;
+    const until = Number(data.untilMs || 0);
+    if (Number.isFinite(until) && until > now) {
+      return { untilMs: until, reason: String(data.reason || 'backoff') };
+    }
+  } catch {
+    // Ignore malformed backoff file.
+  }
+  return null;
+}
+
+function writeCloudQuotaBackoff(home, untilMs, reason) {
+  try {
+    const fp = cloudQuotaBackoffPath(home);
+    mkdirSync(dirname(fp), { recursive: true });
+    const tmp = `${fp}.${process.pid}.${Date.now()}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify({ untilMs, reason }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+    try {
+      renameSync(tmp, fp);
+    } catch {
+      rmSync(tmp, { force: true });
+      return;
+    }
+    try {
+      chmodSync(fp, 0o600);
+    } catch {}
+  } catch {
+    // Non-fatal on read-only home.
+  }
+}
+
+function clearCloudQuotaBackoff(home) {
+  try {
+    const fp = cloudQuotaBackoffPath(home);
+    if (existsSync(fp)) rmSync(fp, { force: true });
+  } catch {}
+}
+
+function slotHasExpiredReset(slot, now) {
+  const buckets = slot?.buckets;
+  if (!buckets || typeof buckets !== 'object') return false;
+  for (const key of ['gemini-5h', 'gemini-weekly', '3p-5h', '3p-weekly']) {
+    const b = buckets[key];
+    if (!b || typeof b !== 'object') continue;
+    const rawReset = b.resetTs ?? b.resetTime ?? b.reset_time ?? null;
+    const resetMs = typeof rawReset === 'number' ? rawReset : rawReset ? Date.parse(String(rawReset)) : NaN;
+    const frac = Number(b.remainingFraction ?? b.remaining_fraction ?? 1);
+    if (Number.isFinite(resetMs) && resetMs > RESET_EPOCH_SENTINEL_MS && resetMs <= now && frac < 0.999) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function cacheIsFresh(home, expectedEmailHash, now, minAgeMs) {
   if (!Number.isFinite(minAgeMs) || minAgeMs <= 0) return false;
   const cache = readLocalQuotaCache({ home });
   if (!cache?.accounts) return false;
   const key = normalizeSha256Hex(expectedEmailHash) || cache.lastAccountKey || '';
   const slot = (key && cache.accounts[key]) || null;
+  if (!slot) return false;
+  if (slotHasExpiredReset(slot, now)) return false;
   const obs = Number(slot?.observedAt || slot?.updatedAt || 0);
-  return Boolean(obs > 0 && now - obs < minAgeMs && slot?.source === PERSONAL_QUOTA_SOURCE);
+  const trustedSource = slot?.source === PERSONAL_QUOTA_SOURCE || slot?.source === STATUSLINE_QUOTA_SOURCE;
+  return Boolean(obs > 0 && now - obs < minAgeMs && trustedSource);
 }
 
 function pickOnboardTier(allowed, subscriptionTier) {
@@ -572,13 +657,22 @@ export async function syncPersonalAccountQuota({
   const effectiveMinAgeMs =
     minAgeMs !== undefined && minAgeMs !== null
       ? Math.max(0, Number(minAgeMs) || 0)
-      : resolveSyncIntervalSeconds({ home }) * 1000;
+      : Math.max(MIN_AUTO_CLOUD_QUOTA_INTERVAL_MS, resolveSyncIntervalSeconds({ home }) * 1000);
   const expected = normalizeSha256Hex(expectedEmailHash);
   if (!force && cacheIsFresh(home, expected, now, effectiveMinAgeMs)) {
     return { captured: false, reason: 'cache-fresh', quota: null };
   }
+  if (!force) {
+    const activeBackoff = readCloudQuotaBackoff(home, now);
+    if (activeBackoff) {
+      return { captured: false, reason: 'backoff', backoffReason: activeBackoff.reason, quota: null };
+    }
+  }
 
-  const cred = credential !== undefined ? credential : readLocalAntigravityCredential({ home, platform, env });
+  const cred =
+    credential !== undefined
+      ? credential
+      : readLocalAntigravityCredential({ home, platform, env, expectedEmailHash: expected });
   if (!cred || (!cred.accessToken && !cred.refreshToken)) {
     return { captured: false, reason: 'no-local-login', quota: null };
   }
@@ -629,10 +723,20 @@ export async function syncPersonalAccountQuota({
       }
     }
   } catch {
+    writeCloudQuotaBackoff(home, now + TRANSIENT_ERROR_BACKOFF_MS, 'network');
     return { captured: false, reason: 'network', quota: null };
   }
-  if (!fetched.ok) return { captured: false, reason: fetched.reason || 'empty-quota', quota: null };
+  if (!fetched.ok) {
+    const reason = fetched.reason || 'empty-quota';
+    if (reason === 'http-429') {
+      writeCloudQuotaBackoff(home, now + RATE_LIMIT_BACKOFF_MS, reason);
+    } else if (reason === 'network' || /^http-5\d\d$/.test(reason)) {
+      writeCloudQuotaBackoff(home, now + TRANSIENT_ERROR_BACKOFF_MS, reason);
+    }
+    return { captured: false, reason, quota: null };
+  }
 
+  clearCloudQuotaBackoff(home);
   const ingested = ingestStatusLineQuotaPayload(
     {
       email: cred.email || '',

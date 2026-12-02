@@ -2,6 +2,25 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.25] - 2026-12-02
+
+### Fixed & Hardened
+- **Quota Sync & Cloud Code Backoff (`packages/core/src/cloud-quota.mjs`, `packages/cli/bin/agy-family.mjs`, `packages/cli/src/hook.mjs`)**:
+  - Added automatic `http-429` (120s) and transient network/`5xx` (30s) backoff for Cloud Code quota refreshes (bypassed & cleared on `--refresh-quota` / `force: true`), and respected the board sync interval on `statusLine` auto-pushes (with `AGY_FAMILY_SYNC_CLAIMED=1` & `--no-probe`) and CLI background probes.
+  - Updated `readLocalAntigravityCredential` to fall through to the OS keychain when `~/.gemini/jetski-standalone-oauth-token` belongs to a different account than `expectedEmailHash`, and updated `cacheIsFresh` to trust fresh `agy-family-statusline` snapshots while immediately invalidating buckets whose `resetTs` has passed.
+  - Updated `agy-family sync` and `/family sync` output to show weekly subscription limit progress in `subscription` mode and cleaned up legacy `agy-family master set` hints.
+- **Server Quota Upsert & Reconciliation (`packages/server-core/src/index.mjs`, `packages/server-core/src/stats.mjs`)**:
+  - Guarded `UPSERT_SUBSCRIPTION_QUOTA_SQL` with `COALESCE` per pool (preserving omitted pools while letting reset-to-100% clear old timers) and `WHERE excluded.observed_at >= subscription_quotas.observed_at OR excluded.source = 'manual'`, plus clamped future clock-skewed `observedAt` to `now + 5m`.
+  - Updated `reconcileQuotaBucket` so fresh equal-% confirmations from verified members win the `observedAt` tie-breaker over an idle manager row, eliminating false `stale` warnings while preserving monotonic anti-rollback.
+- **Anti-Tamper Guardrails & Unattributed Consumption Detection (`packages/server-core/src/index.mjs`, `packages/server-core/src/ui.mjs`)**:
+  - Locked `est_usd = MAX(usage_buckets.est_usd, excluded.est_usd)` and added `thinking_tokens` rollback detection; deduplicated repeated `bucket.rollback` / `device.limit` audit rows within 30m and changed `odometer.shrink` to fire only on fresh drops relative to `last_*` (stopping post-wipe audit flooding).
+  - Included `member_devices` in the 8-device ceiling check and wired `integrity.device_limit` webhook alerts.
+  - Added automatic `quota.unattributed` ghost-consumption detection whenever a shared weekly pool drops by `>= 10%` in the same cycle with zero attributed `usage_buckets` reported, writing a deduped `integrity_events` entry and firing a webhook alert listing offline / mismatched members; added labels in the Admin audit list.
+- **Webhook Verification, Retry-on-Failure & Complete Quota Alerts (`packages/server-core/src/webhooks.mjs`, `packages/server-core/src/index.mjs`)**:
+  - Validated HTTP 200 JSON responses for Feishu (`code`/`StatusCode`), DingTalk/WeCom (`errcode`), and Telegram (`ok: false`) so silent platform rejections surface real error messages.
+  - Changed `sendDedupedAlert` to write `alert_log` only after confirmed webhook delivery (preventing transient failures from permanently suppressing alerts).
+  - Added 5h rate-limit alerts (`master.quota.limited`) when Gemini or Claude/3P 5h hits `0%`, and expanded subscription quota threshold alerts to evaluate all active members whenever fresh master quota arrives (so idle members pushed over their share alert immediately).
+
 ## [0.6.24] - 2026-12-02
 
 ### Changed

@@ -2,6 +2,11 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.37] - 2026-12-03
+
+### Improved
+- **Version badge on row 1 & device-switch identity telemetry (`packages/server-core/src/stats.mjs`, `packages/server-core/src/ui.mjs`)**: Moved the client version badge back onto the member's first row and added privacy-safe device fingerprint fields (`lastDeviceTag` `#xxxx`, `lastDeviceFirstSeenAt`, `isNewDevice`, `lastCity`, `recentDevices`) to `/api/board` so row 3 displays `[#xxxx]` + OS + optional `新设备` badge (24h on 2nd+ device) + IP/geo + registered device count (`1 台` / highlighted `N 台`) with full recent-device tooltip.
+
 ## [0.6.36] - 2026-12-03
 
 ### Improved

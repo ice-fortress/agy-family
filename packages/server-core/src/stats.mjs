@@ -1759,18 +1759,23 @@ export async function buildBoardPayload(
   let knownDeviceRows = [];
   try {
     knownDeviceRows = await db.all(
-      'SELECT member_id, device_id, platform, client_kind, client_version, last_ip, last_country, last_seen_at FROM member_devices ORDER BY last_seen_at DESC',
+      'SELECT member_id, device_id, platform, client_kind, client_version, last_ip, last_country, last_city, last_seen_at, first_seen_at FROM member_devices ORDER BY last_seen_at DESC',
     );
   } catch {
     knownDeviceRows = [];
   }
   const knownDevicesByMember = new Map();
   for (const kd of knownDeviceRows || []) {
-    const entry = knownDevicesByMember.get(kd.member_id) || { ids: new Set(), latest: null };
+    const entry = knownDevicesByMember.get(kd.member_id) || { ids: new Set(), latest: null, list: [] };
     if (kd.device_id) entry.ids.add(kd.device_id);
     if (!entry.latest) entry.latest = kd;
+    if (entry.list.length < 4) entry.list.push(kd);
     knownDevicesByMember.set(kd.member_id, entry);
   }
+  const formatShortDeviceTag = (rawId) => {
+    const s = String(rawId || '').trim();
+    return s ? `#${s.slice(-4)}` : '';
+  };
 
   totalUsd = roundUsd(totalUsd);
   cycleUsedUsd = roundUsd(cycleUsedUsd);
@@ -1843,6 +1848,17 @@ export async function buildBoardPayload(
       for (const did of knownDev.ids) mergedDeviceIds.add(did);
     }
     const latestDev = knownDev?.latest || null;
+    const lastDeviceTag = formatShortDeviceTag(latestDev?.device_id);
+    const lastDeviceFirstSeenAt = Number(latestDev?.first_seen_at) || null;
+    const isNewDevice = Boolean(
+      latestDev && mergedDeviceIds.size >= 2 && lastDeviceFirstSeenAt && now - lastDeviceFirstSeenAt <= 24 * HOUR_MS,
+    );
+    const recentDevices = (knownDev?.list || []).map((kd) => ({
+      tag: formatShortDeviceTag(kd.device_id),
+      platform: kd.platform || '',
+      lastSeenAt: Number(kd.last_seen_at) || null,
+      firstSeenAt: Number(kd.first_seen_at) || null,
+    }));
 
     return {
       id: raw.id,
@@ -1876,10 +1892,15 @@ export async function buildBoardPayload(
       capStatus: capEval.status,
       sharePct,
       deviceCount: mergedDeviceIds.size,
+      lastDeviceTag,
+      lastDeviceFirstSeenAt,
+      isNewDevice,
+      recentDevices,
       lastPlatform: latestDev?.platform || '',
       lastIp: formatBoardIp(latestDev?.last_ip || '', maskPublicIp),
       lastMaskedIp: formatBoardIp(latestDev?.last_ip || '', maskPublicIp),
       lastCountry: latestDev?.last_country || '',
+      lastCity: maskPublicIp ? '' : (latestDev?.last_city || ''),
       sources: {
         desktopUsd: roundUsd(agg.sources.desktop),
         cliUsd: roundUsd(agg.sources.cli),

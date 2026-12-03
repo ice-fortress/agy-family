@@ -1228,6 +1228,10 @@ test('device & IP telemetry: masks IP by default on board and detail, and honors
   assert.equal(boardStr.includes('dev_macbook_abcd'), false);
   const pubRow = board.members.find((m) => m.id === created.member.id);
   assert.equal(pubRow.deviceCount, 2);
+  assert.ok(['#abcd', '#9876'].includes(pubRow.lastDeviceTag));
+  assert.equal(pubRow.isNewDevice, true);
+  assert.equal(pubRow.lastCity, '');
+  assert.equal(pubRow.recentDevices.length, 2);
   assert.ok(['macOS', 'Windows'].includes(pubRow.lastPlatform));
   assert.ok(['203.0.*.*', '2001:db8:*:*'].includes(pubRow.lastMaskedIp));
 
@@ -2045,6 +2049,9 @@ test('dashboard UI renders valid inline script, defined CSS tokens, and no unnec
   assert.match(html, /\.d7-readout\s*\{/, 'member detail 7d trend should include interactive day readout bar');
   assert.match(scriptMatch[1], /pinnedD7ByMember/, 'member detail 7d trend should preserve clicked day selection across refreshes');
   assert.match(html, /\.member-dev-row\s*\{/, 'member left cell should render device/version/IP on a dedicated 3rd row');
+  assert.match(html, /\.dev-tag-chip\s*\{/, 'member left cell should render short device fingerprint chip');
+  assert.match(html, /\.dev-cnt-chip\s*\{/, 'member left cell should render registered device count chip');
+  assert.match(scriptMatch[1], /member-name-row[\s\S]{0,220}clientVerTag/, 'client version badge should appear on row 1 alongside member name');
   assert.match(html, /\.acct-check-ico\s*\{/, 'verified family email should render inline green check icon beside email');
   assert.doesNotMatch(scriptMatch[1], /<span class="meta-sep">·<\/span>/, 'member rows should avoid dangling dot separators across wraps');
 });

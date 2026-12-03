@@ -1301,11 +1301,42 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 3px 7px;
+    gap: 3px 6px;
     margin-top: 3px;
     line-height: 1.35;
   }
   .member-dev-row .ntag { padding: 0 5px; font-size: 10px; line-height: 1.5; letter-spacing: 0; }
+  .dev-tag-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 5px;
+    border-radius: var(--r-xs);
+    background: var(--canvas-soft);
+    border: 1px solid var(--hairline);
+    color: var(--ink);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.5;
+    white-space: nowrap;
+  }
+  .dev-cnt-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 5px;
+    border-radius: var(--r-xs);
+    background: var(--canvas-soft);
+    border: 1px solid var(--hairline-soft);
+    color: var(--muted);
+    font-size: 10px;
+    line-height: 1.5;
+    white-space: nowrap;
+  }
+  .dev-cnt-chip.is-multi {
+    background: var(--warn-bg);
+    border-color: transparent;
+    color: var(--warn);
+    font-weight: 600;
+  }
   .member-dev-plat { color: var(--body); font-weight: 500; white-space: nowrap; }
   .member-dev-net { opacity: 0.9; white-space: nowrap; }
   .member-email-item {
@@ -2666,7 +2697,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.36 · 点击查看更新方式">v0.6.36</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.37 · 点击查看更新方式">v0.6.37</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2862,7 +2893,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono" id="footerVersion">agy-family v0.6.36 · MIT</span>
+    <span class="mono" id="footerVersion">agy-family v0.6.37 · MIT</span>
   </footer>
 </main>
 
@@ -2896,7 +2927,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.36</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.37</div>
       </div>
     </aside>
 
@@ -3497,12 +3528,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.36');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.37');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.36';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.37';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3519,7 +3550,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.36').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.37').replace(/^v/i, '').trim();
   const upgradeCmd = 'npm i -g agy-family@latest && agy-family hook on && agy-family sync';
   if (lang === 'zh') {
     el.innerHTML =
@@ -4723,20 +4754,57 @@ function renderMemberRows(d) {
     const curServerVer = d.serverVersion || boardServerVersion || adminServerVersion || '';
     const clientVerTag = renderClientVersionTag(m.lastClientKind, m.lastClientVersion, curServerVer, { showUnknown: Boolean(m.lastSeenAt) });
 
+    const fmtDevDate = (ms) => {
+      if (!ms || !Number.isFinite(Number(ms))) return '';
+      const dt = new Date(Number(ms));
+      return (dt.getMonth() + 1) + '/' + dt.getDate() + ' ' + String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0');
+    };
+    const recentDevs = Array.isArray(m.recentDevices) ? m.recentDevices : [];
+    const devTipLines = [];
+    if (m.lastDeviceTag) {
+      const firstTxt = m.lastDeviceFirstSeenAt ? (lang === 'zh' ? ' · 首次出现 ' : ' · first seen ') + fmtDevDate(m.lastDeviceFirstSeenAt) : '';
+      devTipLines.push((lang === 'zh' ? '当前设备 ' : 'Current device ') + m.lastDeviceTag + (m.lastPlatform ? ' (' + m.lastPlatform + ')' : '') + firstTxt);
+    }
+    if (recentDevs.length > 1) {
+      const listTxt = recentDevs
+        .map((rd) => rd.tag + (rd.platform ? ' ' + rd.platform : '') + (rd.lastSeenAt ? ' · ' + fmtAgo(rd.lastSeenAt) : ''))
+        .join(' / ');
+      devTipLines.push((lang === 'zh' ? '已登记 ' + (m.deviceCount || recentDevs.length) + ' 台：' : (m.deviceCount || recentDevs.length) + ' devices: ') + listTxt);
+    } else if (m.deviceCount === 1 && m.lastDeviceTag) {
+      devTipLines.push(lang === 'zh' ? '仅检测到 1 台已登记设备，换设备后会变更新的设备尾号并提示' : '1 registered device; switching machines updates the device tag');
+    }
+    const devRowTip = devTipLines.join(' | ');
+
     const devRowParts = [];
+    if (m.lastDeviceTag) {
+      devRowParts.push('<span class="dev-tag-chip mono" title="' + esc(devRowTip) + '">' + esc(m.lastDeviceTag) + '</span>');
+    }
     if (m.lastPlatform) {
       devRowParts.push('<span class="member-dev-plat mono">' + esc(m.lastPlatform) + '</span>');
     }
-    if (clientVerTag) {
-      devRowParts.push(clientVerTag);
+    if (m.isNewDevice) {
+      devRowParts.push(
+        '<span class="ntag ntag-warn" title="' +
+          esc(lang === 'zh' ? '24 小时内检测到新的同步设备（' + (m.lastDeviceTag || '') + '）' : 'New sync device seen within 24h (' + (m.lastDeviceTag || '') + ')') +
+        '">' + (lang === 'zh' ? '新设备' : 'New dev') + '</span>',
+      );
     }
+    const geoParts = [];
+    if (m.lastCountry) geoParts.push(m.lastCountry);
+    if (m.lastCity) geoParts.push(m.lastCity);
+    const geoLabel = geoParts.join(' · ');
     if (m.lastMaskedIp && m.lastMaskedIp !== 'local') {
-      devRowParts.push('<span class="member-dev-net mono">' + esc(m.lastMaskedIp + (m.lastCountry ? ' (' + m.lastCountry + ')' : '')) + '</span>');
-    } else if (m.lastCountry) {
-      devRowParts.push('<span class="member-dev-net mono">' + esc(m.lastCountry) + '</span>');
+      devRowParts.push('<span class="member-dev-net mono">' + esc(m.lastMaskedIp + (geoLabel ? ' (' + geoLabel + ')' : '')) + '</span>');
+    } else if (geoLabel) {
+      devRowParts.push('<span class="member-dev-net mono">' + esc(geoLabel) + '</span>');
     }
-    if ((m.deviceCount || 0) >= 2) {
-      devRowParts.push('<span class="member-dev-net mono">' + esc(m.deviceCount + (lang === 'zh' ? ' 台设备' : ' dev')) + '</span>');
+    if ((m.deviceCount || 0) >= 1) {
+      const isMultiDev = (m.deviceCount || 0) >= 2;
+      devRowParts.push(
+        '<span class="dev-cnt-chip' + (isMultiDev ? ' is-multi' : '') + ' mono" title="' + esc(devRowTip) + '">' +
+          esc(m.deviceCount + (lang === 'zh' ? ' 台' : ' dev')) +
+        '</span>',
+      );
     }
     const devRowHtml = devRowParts.length
       ? '<div class="member-dev-row">' + devRowParts.join('') + '</div>'
@@ -4746,7 +4814,7 @@ function renderMemberRows(d) {
       '<td><div class="member-cell">' +
         '<span class="toggle-tri' + (isExpanded ? ' open' : '') + '">' + triSvg + '</span>' +
         '<div class="member-info">' +
-          '<div class="member-name-row"><span class="dot" style="background:' + esc(m.color) + '"></span><span class="member-name">' + esc(m.name) + '</span>' + roleTag + meTag + statusTag + acctAlertTag + integrityTag + '</div>' +
+          '<div class="member-name-row"><span class="dot" style="background:' + esc(m.color) + '"></span><span class="member-name">' + esc(m.name) + '</span>' + roleTag + meTag + clientVerTag + statusTag + acctAlertTag + integrityTag + '</div>' +
           '<div class="member-sub"><span class="meta-chunk"><span class="live-dot ' + (m.online ? 'on' : 'off') + '"></span><span>' + esc(m.online ? t('online') : t('offline')) + ' ' + esc(fmtAgo(m.lastSeenAt)) + '</span></span>' + emailRowItem + '</div>' +
           devRowHtml +
         '</div>' +

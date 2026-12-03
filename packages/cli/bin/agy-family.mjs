@@ -74,7 +74,7 @@ import {
   upsertHostEntry,
 } from '../src/host.mjs';
 
-const CLI_VERSION = '0.6.25';
+const CLI_VERSION = '0.6.26';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 const PACKAGE_ROOT = resolve(dirname(THIS_CLI_PATH), '..', '..', '..');
 
@@ -213,7 +213,7 @@ function formatMasterQuotaLine(mq) {
   const tier = mq.planTier ? ` (${mq.planTier})` : '';
   const g = mq.gemini || {};
   const tp = mq.thirdParty || {};
-  return `Master${tier}: Gemini 5h ${fmtSlot(g.fiveHourPct, g.fiveHourResetAt)} · wk ${fmtSlot(g.weeklyPct, g.weeklyResetAt)} | 3P 5h ${fmtSlot(tp.fiveHourPct, tp.fiveHourResetAt)} · wk ${fmtSlot(tp.weeklyPct, tp.weeklyResetAt)}`;
+  return `Master${tier}: Gemini 5h ${fmtSlot(g.fiveHourPct, g.fiveHourResetAt)} · wk ${fmtSlot(g.weeklyPct, g.weeklyResetAt)} | Claude 5h ${fmtSlot(tp.fiveHourPct, tp.fiveHourResetAt)} · wk ${fmtSlot(tp.weeklyPct, tp.weeklyResetAt)}`;
 }
 
 async function runMasterQuotaSync({
@@ -1513,7 +1513,7 @@ async function main() {
         const c5 = localQ.buckets['3p-5h']?.remainingFraction;
         const cw = localQ.buckets['3p-weekly']?.remainingFraction;
         console.log(
-          `  Local Cache   : ${localQ.planTier ? `${localQ.planTier} · ` : ''}Gemini 5h ${g5 !== undefined ? `${Math.round(g5 * 100)}%` : '—'} · wk ${gw !== undefined ? `${Math.round(gw * 100)}%` : '—'} | 3P 5h ${c5 !== undefined ? `${Math.round(c5 * 100)}%` : '—'} · wk ${cw !== undefined ? `${Math.round(cw * 100)}%` : '—'}`,
+          `  Local Cache   : ${localQ.planTier ? `${localQ.planTier} · ` : ''}Gemini 5h ${g5 !== undefined ? `${Math.round(g5 * 100)}%` : '—'} · wk ${gw !== undefined ? `${Math.round(gw * 100)}%` : '—'} | Claude 5h ${c5 !== undefined ? `${Math.round(c5 * 100)}%` : '—'} · wk ${cw !== undefined ? `${Math.round(cw * 100)}%` : '—'}`,
         );
       } else {
         console.log('  Local Cache   : waiting for next `agy` turn (or run `agy-family sync --refresh-quota`)');

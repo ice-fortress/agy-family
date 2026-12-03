@@ -2,6 +2,11 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.26] - 2026-12-02
+
+### Changed
+- **Cleaner `Claude` quota labels (`packages/server-core/src/ui.mjs`, `packages/server-core/src/index.mjs`, `packages/cli/`)**: Replaced `Claude / 3P` and `3P` pool display labels with `Claude` across the dashboard KPI card, admin quota gauges, member detail drawer, tooltips, webhook alerts, and CLI output (preserving internal bucket keys and deduplication keys).
+
 ## [0.6.25] - 2026-12-02
 
 ### Fixed & Hardened

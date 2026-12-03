@@ -371,7 +371,7 @@ function formatStatusMarkdown(board, cfg) {
         const tp = mq.thirdParty || {};
         const fmtP = (pct, ms) => (pct !== null && pct !== undefined ? `\`${pct}%\`${ms ? ` (${fmtResetCdShort(ms)})` : ''}` : '`—`');
         const tier = mq.planTier ? ` (${mq.planTier})` : '';
-        return `**主号订阅额度${tier}**：Gemini 5h ${fmtP(g.fiveHourPct, g.fiveHourResetInMs)} · 周 ${fmtP(g.weeklyPct, g.weeklyResetInMs)} | 3P 5h ${fmtP(tp.fiveHourPct, tp.fiveHourResetInMs)} · 周 ${fmtP(tp.weeklyPct, tp.weeklyResetInMs)}`;
+        return `**主号订阅额度${tier}**：Gemini 5h ${fmtP(g.fiveHourPct, g.fiveHourResetInMs)} · 周 ${fmtP(g.weeklyPct, g.weeklyResetInMs)} | Claude 5h ${fmtP(tp.fiveHourPct, tp.fiveHourResetInMs)} · 周 ${fmtP(tp.weeklyPct, tp.weeklyResetInMs)}`;
       })()
     : '';
   const summaryLine = `**家庭组总览**：在线 \`${s.onlineCount}/${s.memberCount}\`（上限 ${s.maxMembers || 6} 人） · 按百分比份额核算（折算参考 \`${fmtUsd(s.totalUsd)}\`）`;
@@ -749,7 +749,7 @@ export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(),
   const { payload, scan, nextSyncedHashes, nextAccountLedger } = await buildSyncPayload({
     deviceId,
     clientKind: 'cli',
-    clientVersion: '0.6.25',
+    clientVersion: '0.6.26',
     home,
     fileCache: cache,
     syncedHashes: prevHashes,

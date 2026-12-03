@@ -27,7 +27,7 @@ import {
 import { FAVICON_SVG, renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.6.25';
+export const SERVER_VERSION = '0.6.26';
 const MAX_BUCKETS_PER_SYNC = 1000;
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
@@ -306,8 +306,8 @@ async function maybeAlertLowMasterQuota({ db, masterQuota, settings, now, fetchF
       db,
       alertKey: `master:quota:3p-weekly:${winKey}`,
       kind: 'master.quota.low',
-      title: `[${settings.boardTitle}] 主号 Claude/3P 周订阅额度偏低`,
-      message: `主号${tierTag} Claude/3P 周额度仅剩 ${tpWk}%（5h 剩余 ${tp5h ?? '—'}%）。`,
+      title: `[${settings.boardTitle}] 主号 Claude 周订阅额度偏低`,
+      message: `主号${tierTag} Claude 周额度仅剩 ${tpWk}%（5h 剩余 ${tp5h ?? '—'}%）。`,
       settings,
       payload: { scope: 'master', pool: '3p-weekly', remainingPct: tpWk },
       now,
@@ -336,8 +336,8 @@ async function maybeAlertLowMasterQuota({ db, masterQuota, settings, now, fetchF
       db,
       alertKey: `master:quota:3p-5h:${winKey}`,
       kind: 'master.quota.limited',
-      title: `[${settings.boardTitle}] 主号 Claude/3P 5h 额度已触发限速`,
-      message: `主号${tierTag} Claude/3P 5h 额度已耗尽（${tp5h}%），周额度剩余 ${tpWk ?? '—'}%${cd ? `，${cd}` : ''}。`,
+      title: `[${settings.boardTitle}] 主号 Claude 5h 额度已触发限速`,
+      message: `主号${tierTag} Claude 5h 额度已耗尽（${tp5h}%），周额度剩余 ${tpWk ?? '—'}%${cd ? `，${cd}` : ''}。`,
       settings,
       payload: { scope: 'master', pool: '3p-5h', remainingPct: tp5h, weeklyRemainingPct: tpWk },
       now,
@@ -356,7 +356,7 @@ async function maybeDetectUnattributedQuotaDrop({ db, prevMasterQuota, nextMaste
 
   const pools = [
     { key: 'gemini', labelZh: 'Gemini 周额度', prev: prevMasterQuota.gemini, next: nextMasterQuota.gemini },
-    { key: 'thirdParty', labelZh: 'Claude/3P 周额度', prev: prevMasterQuota.thirdParty, next: nextMasterQuota.thirdParty },
+    { key: 'thirdParty', labelZh: 'Claude 周额度', prev: prevMasterQuota.thirdParty, next: nextMasterQuota.thirdParty },
   ];
 
   const droppedPools = [];
@@ -464,7 +464,7 @@ async function maybeAlertMemberQuotaThresholds({
       modeLabel = `已用个人池份额 ${tm.quotaUsedPct}%（占总池 ${tm.poolUsedPct}% / 分配份额 ${tm.quotaPct}%）`;
     } else if (isSubQuotaMode) {
       const limPool = tm.limitingQuotaPool || 'gemini';
-      const poolLabel = limPool === 'thirdParty' ? 'Claude/3P 周额度' : 'Gemini 周额度';
+      const poolLabel = limPool === 'thirdParty' ? 'Claude 周额度' : 'Gemini 周额度';
       const poolResetAt = todayBoard.summary.subscriptionPools?.[limPool]?.resetAt || weekKey;
       alertKey = `quota:sub:${limPool}:${tm.id}:${poolResetAt}:${tm.quotaStatus}`;
       alertPrefix = `本轮${poolLabel}`;

@@ -2366,7 +2366,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.25 · 点击查看更新方式">v0.6.25</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.26 · 点击查看更新方式">v0.6.26</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2562,7 +2562,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono" id="footerVersion">agy-family v0.6.25 · MIT</span>
+    <span class="mono" id="footerVersion">agy-family v0.6.26 · MIT</span>
   </footer>
 </main>
 
@@ -2596,7 +2596,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.25</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.26</div>
       </div>
     </aside>
 
@@ -3190,12 +3190,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.25');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.26');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.25';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.26';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3212,7 +3212,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.25').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.26').replace(/^v/i, '').trim();
   const upgradeCmd = 'npm i -g agy-family@latest && agy-family hook on && agy-family sync';
   if (lang === 'zh') {
     el.innerHTML =
@@ -3819,7 +3819,7 @@ async function loadMemberDetail(memberId, opts) {
 
     const detailWinHtml = isSubMode && q.subscription
       ? subPoolItem(lang === 'zh' ? '本轮 Gemini 周限额' : 'Gemini weekly limit', q.subscription.gemini) +
-        subPoolItem(lang === 'zh' ? '本轮 3P / Claude 周限额' : '3P weekly limit', q.subscription.thirdParty) +
+        subPoolItem(lang === 'zh' ? '本轮 Claude 周限额' : 'Claude weekly limit', q.subscription.thirdParty) +
         shareWinItem(lang === 'zh' ? '今日历史用量占比' : 'Today usage', q.today, caps.dailyUsedUsd) +
         shareWinItem(lang === 'zh' ? '近 7 天历史用量占比' : '7d usage', q.weekly, caps.weeklyUsedUsd)
       : shareWinItem(lang === 'zh' ? '今日' : 'Daily', q.today, caps.dailyUsedUsd) +
@@ -3980,7 +3980,7 @@ function renderMemberRows(d) {
       }
       if (su?.thirdParty?.available) {
         tipLines.push(
-          (lang === 'zh' ? '3P 周池：占总池 ' : '3P wk: ') +
+          (lang === 'zh' ? 'Claude 周池：占总池 ' : 'Claude wk: ') +
             (su.thirdParty.memberPoolPct || 0) + '% / ' + qPct + '% (' + (lang === 'zh' ? '个人限额 ' : '') + (su.thirdParty.quotaUsedPct || 0) + '%)',
         );
       }
@@ -4049,10 +4049,10 @@ function renderMemberRows(d) {
         if (g5 !== null && g5 !== undefined) tipParts.push('Gemini 5h: ' + g5 + '%');
         if (gw !== null && gw !== undefined) tipParts.push('Gemini wk: ' + gw + '%');
         if (mqMem.thirdParty?.fiveHourPct !== null && mqMem.thirdParty?.fiveHourPct !== undefined) {
-          tipParts.push('3P 5h: ' + mqMem.thirdParty.fiveHourPct + '%');
+          tipParts.push('Claude 5h: ' + mqMem.thirdParty.fiveHourPct + '%');
         }
         if (mqMem.thirdParty?.weeklyPct !== null && mqMem.thirdParty?.weeklyPct !== undefined) {
-          tipParts.push('3P wk: ' + mqMem.thirdParty.weeklyPct + '%');
+          tipParts.push('Claude wk: ' + mqMem.thirdParty.weeklyPct + '%');
         }
         if (mqMem.observedAt) tipParts.push(fmtAgo(mqMem.observedAt));
         memQuotaTag = '<span class="ntag ' + qCls + ' mono" title="' + esc(tipParts.join(' · ')) + '">' + esc(qBits.join(' · ')) + '</span>';
@@ -4316,7 +4316,7 @@ function renderBoard(d) {
             renderSlot('5h', g.fiveHourPct, g.fiveHourResetInMs, g.fiveHourResetAt) +
             renderSlot(wkLbl, g.weeklyPct, g.weeklyResetInMs, g.weeklyResetAt) +
           '</div>' +
-          '<div class="mq-row"><span class="mq-fam">3P</span>' +
+          '<div class="mq-row"><span class="mq-fam">Claude</span>' +
             renderSlot('5h', tp.fiveHourPct, tp.fiveHourResetInMs, tp.fiveHourResetAt) +
             renderSlot(wkLbl, tp.weeklyPct, tp.weeklyResetInMs, tp.weeklyResetAt) +
           '</div>' +
@@ -4386,7 +4386,7 @@ function renderBoard(d) {
       parts.push('Gemini ' + (lang === 'zh' ? '周 ' : 'wk ') + g.weeklyPct + '%' + (g.weeklyResetInMs ? ' (' + fmtResetCountdown(g.weeklyResetInMs) + ')' : '') + (g.fiveHourPct !== null ? ' · 5h ' + g.fiveHourPct + '%' : ''));
     }
     if (tp.weeklyPct !== null && tp.weeklyPct !== undefined && (tp.weeklyPct <= 20 || (tp.fiveHourPct !== null && tp.fiveHourPct <= 20))) {
-      parts.push('3P ' + (lang === 'zh' ? '周 ' : 'wk ') + tp.weeklyPct + '%' + (tp.fiveHourPct !== null ? ' · 5h ' + tp.fiveHourPct + '%' : ''));
+      parts.push('Claude ' + (lang === 'zh' ? '周 ' : 'wk ') + tp.weeklyPct + '%' + (tp.fiveHourPct !== null ? ' · 5h ' + tp.fiveHourPct + '%' : ''));
     }
     banner.innerHTML = warnSvg +
       '<div><span class="callout-strong">' +
@@ -4832,8 +4832,8 @@ async function loadAdmin() {
         '<div class="mq-admin-grid">' +
           gaugeCard('Gemini · 5h', g.fiveHourPct, g.fiveHourResetAt, g.fiveHourResetInMs) +
           gaugeCard(lang === 'zh' ? 'Gemini · 每周' : 'Gemini · Weekly', g.weeklyPct, g.weeklyResetAt, g.weeklyResetInMs) +
-          gaugeCard('Claude / 3P · 5h', tp.fiveHourPct, tp.fiveHourResetAt, tp.fiveHourResetInMs) +
-          gaugeCard(lang === 'zh' ? 'Claude / 3P · 每周' : 'Claude / 3P · Weekly', tp.weeklyPct, tp.weeklyResetAt, tp.weeklyResetInMs) +
+          gaugeCard('Claude · 5h', tp.fiveHourPct, tp.fiveHourResetAt, tp.fiveHourResetInMs) +
+          gaugeCard(lang === 'zh' ? 'Claude · 每周' : 'Claude · Weekly', tp.weeklyPct, tp.weeklyResetAt, tp.weeklyResetInMs) +
         '</div>';
     }
   }

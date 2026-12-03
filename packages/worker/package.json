@@ -1,6 +1,6 @@
 {
   "name": "@agy-family/worker",
-  "version": "0.6.26",
+  "version": "0.6.27",
   "type": "module",
   "description": "Cloudflare Workers + D1 adapter for agy-family (free-tier serverless deployment).",
   "scripts": {

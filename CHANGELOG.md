@@ -2,6 +2,11 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.27] - 2026-12-02
+
+### Changed
+- **Aligned 2-row footer on Master Subscription Quota card (`packages/server-core/src/ui.mjs`)**: Structured `#kpiMasterSub` into two clean left/right aligned rows with a hairline divider — Row 1 pairs the bound account email (left) with sync status (right), and Row 2 pairs `5h重置` (left) with `周重置` (right) using `white-space: nowrap` so reset timestamps never split awkwardly across lines.
+
 ## [0.6.26] - 2026-12-02
 
 ### Changed

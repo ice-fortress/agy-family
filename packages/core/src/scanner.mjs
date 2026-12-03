@@ -8,6 +8,14 @@ import { join } from 'node:path';
 import { parseStepUsageMetadata } from './protobuf.mjs';
 import { readSqliteFileWithWal } from './wal.mjs';
 
+// Include completed (3), context-compacted/cleared (5), cancelled (6), and error-with-usage (7) turns.
+// Antigravity transitions older completed turns from status=3 -> status=5 during automatic context
+// compaction while keeping their exact billed usage metadata intact; excluding status=5 both drops
+// historical usage and causes false bucket-rollback / odometer-shrink alarms.
+export const SCAN_CACHE_VERSION = 2;
+const STEP_USAGE_SQL =
+  'SELECT metadata FROM steps WHERE step_type = 15 AND status IN (3, 5, 6, 7) AND metadata IS NOT NULL';
+
 export function defaultConversationRoots(home = homedir()) {
   return [
     { source: 'desktop', dir: join(home, '.gemini', 'antigravity', 'conversations') },
@@ -24,7 +32,7 @@ export async function createNodeSqliteReader() {
         let db;
         try {
           db = new DatabaseSync(filePath, { readOnly: true });
-          const rows = db.prepare('SELECT metadata FROM steps WHERE step_type = 15 AND status = 3').all();
+          const rows = db.prepare(STEP_USAGE_SQL).all();
           return rows.map((r) => r.metadata).filter(Boolean);
         } finally {
           try {
@@ -51,7 +59,7 @@ export function createSqlJsReader(SQL) {
       try {
         const bytes = readSqliteFileWithWal(filePath);
         db = new SQL.Database(bytes);
-        const res = db.exec('SELECT metadata FROM steps WHERE step_type = 15 AND status = 3');
+        const res = db.exec(STEP_USAGE_SQL);
         if (!Array.isArray(res) || res.length === 0) return [];
         const rows = [];
         for (const row of res[0].values || []) {
@@ -133,6 +141,7 @@ export async function scanLocalUsage({
       const cached = prevCache[fullPath];
       if (
         cached &&
+        cached.v === SCAN_CACHE_VERSION &&
         cached.mtimeMs === stat.mtimeMs &&
         cached.size === stat.size &&
         (cached.walMtimeMs ?? 0) === walMtimeMs &&
@@ -165,7 +174,14 @@ export async function scanLocalUsage({
       }
 
       if (readOk) {
-        nextCache[fullPath] = { mtimeMs: stat.mtimeMs, size: stat.size, walMtimeMs, walSize, entries: dbEntries };
+        nextCache[fullPath] = {
+          v: SCAN_CACHE_VERSION,
+          mtimeMs: stat.mtimeMs,
+          size: stat.size,
+          walMtimeMs,
+          walSize,
+          entries: dbEntries,
+        };
       }
       for (const item of dbEntries) entries.push(item);
     }

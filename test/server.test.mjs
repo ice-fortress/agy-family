@@ -2535,3 +2535,135 @@ test('credits reconciliation includes the latest snapshot hour and excludes the 
   assert.equal(inside.reportedSteps, 5);
   assert.equal(inside.unattributedWarning, false);
 });
+
+test('anti-tamper noise suppression: minor bucket/odometer drift preserves MAX silently while severe wipes alert and dedup per hour for 24h', async (t) => {
+  const db = createSqliteAdapter(':memory:');
+  t.after(() => db.close());
+  let now = Date.UTC(2026, 11, 3, 10, 0, 0);
+  const webhooks = [];
+  const fetchFn = async (url, init) => {
+    webhooks.push({ url, body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ StatusCode: 0 }), { status: 200 });
+  };
+  const handler = createApp({
+    db,
+    adminKey: 'noise-admin-secret',
+    publicBaseUrl: 'https://board.local',
+    nowFn: () => now,
+    fetchFn,
+  });
+  const req = (path, { method = 'GET', headers = {}, body = null } = {}) =>
+    handler(
+      new Request(`https://board.local${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+  const adminHeaders = { 'X-Admin-Key': 'noise-admin-secret' };
+
+  await req('/api/admin/settings', {
+    method: 'PATCH',
+    headers: adminHeaders,
+    body: { webhookUrl: 'https://open.feishu.cn/open-apis/bot/v2/hook/test-noise', webhookFormat: 'feishu' },
+  });
+  const member = await (
+    await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'NormalUser' } })
+  ).json();
+
+  const h1 = Date.UTC(2026, 11, 2, 10, 0, 0);
+  const h2 = Date.UTC(2026, 11, 3, 8, 0, 0);
+
+  // 1. Baseline sync: h1 = $3.38 (73 steps), h2 = $6.00 (80 steps), odometer = 73 DBs / 19031 steps / 3.2B tokens
+  const s1 = await (
+    await req('/api/sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${member.token}` },
+      body: {
+        deviceId: 'win_dev_1',
+        odometer: { dbFiles: 73, allTimeSteps: 19_031, allTimeTokens: 3_200_000_000 },
+        buckets: [
+          { hourMs: h1, source: 'desktop', model: 'Gemini 4 Hydrogen', inputTokens: 846_122, outputTokens: 51_943, cacheReadTokens: 22_900_372, steps: 73 },
+          { hourMs: h2, source: 'desktop', model: 'Gemini 4 Hydrogen', inputTokens: 2_000_000, outputTokens: 200_000, cacheReadTokens: 20_000_000, steps: 80 },
+        ],
+      },
+    })
+  ).json();
+  assert.equal(s1.integrityBlocked, 0);
+
+  // 2. Mild single-bucket drift ($3.38 -> $2.57, -24%) + tiny 4-step cache-heavy odometer dip (DBs unchanged 73 -> 73)
+  now += 20 * 60_000;
+  webhooks.length = 0;
+  const s2 = await (
+    await req('/api/sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${member.token}` },
+      body: {
+        deviceId: 'win_dev_1',
+        odometer: { dbFiles: 73, allTimeSteps: 19_027, allTimeTokens: 3_199_200_000 },
+        buckets: [
+          { hourMs: h1, source: 'desktop', model: 'Gemini 4 Hydrogen', inputTokens: 640_000, outputTokens: 40_000, cacheReadTokens: 17_400_000, steps: 58 },
+        ],
+      },
+    })
+  ).json();
+  assert.equal(s2.integrityBlocked, 1, 'server still blocks rollback via MAX()');
+  const ovMild = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  assert.equal(ovMild.integrityEvents.length, 0, 'mild compaction/retry drift must NOT create noisy risk events');
+  assert.equal(webhooks.length, 0, 'mild drift must NOT fire webhook alerts');
+
+  // Verify high-water mark $3.38 + $6.00 = $9.38 was still preserved
+  const boardAfterMild = await (await req('/api/board?period=7d')).json();
+  const normRow = boardAfterMild.members.find((m) => m.name === 'NormalUser');
+  assert.ok(normRow.usedUsd > 9.3, `high-water mark must stay locked (got ${normRow.usedUsd})`);
+  assert.equal(normRow.integrityFlags7d, 0);
+
+  // 3. Severe single-hour wipe ($6.00 -> $0.90, -85% / -$5.10) MUST log 1 rollback alert
+  now += 40 * 60_000;
+  webhooks.length = 0;
+  const s3 = await (
+    await req('/api/sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${member.token}` },
+      body: {
+        deviceId: 'win_dev_1',
+        odometer: { dbFiles: 73, allTimeSteps: 19_031, allTimeTokens: 3_200_000_000 },
+        buckets: [
+          { hourMs: h2, source: 'desktop', model: 'Gemini 4 Hydrogen', inputTokens: 300_000, outputTokens: 30_000, cacheReadTokens: 3_000_000, steps: 10 },
+        ],
+      },
+    })
+  ).json();
+  assert.equal(s3.integrityBlocked, 1);
+
+  // Repeat the same hour wipe 45m later (past old 30m cooldown, within new 24h per-hour dedup) -> NO duplicate row
+  now += 45 * 60_000;
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${member.token}` },
+    body: {
+      deviceId: 'win_dev_1',
+      odometer: { dbFiles: 73, allTimeSteps: 19_031, allTimeTokens: 3_200_000_000 },
+      buckets: [
+        { hourMs: h2, source: 'desktop', model: 'Gemini 4 Hydrogen', inputTokens: 250_000, outputTokens: 25_000, cacheReadTokens: 2_500_000, steps: 8 },
+      ],
+    },
+  });
+  const ovSevere = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  const rbEvents = ovSevere.integrityEvents.filter((e) => e.kind === 'bucket.rollback');
+  assert.equal(rbEvents.length, 1, 'same hour rollback within 24h must be deduplicated into 1 alert');
+
+  // 4. Genuine local DB deletion (73 -> 71 files, -31 steps) MUST fire odometer.shrink
+  now += 10 * 60_000;
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${member.token}` },
+    body: {
+      deviceId: 'win_dev_1',
+      odometer: { dbFiles: 71, allTimeSteps: 19_000, allTimeTokens: 3_180_000_000 },
+      buckets: [],
+    },
+  });
+  const ovDel = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  assert.equal(ovDel.integrityEvents.filter((e) => e.kind === 'odometer.shrink').length, 1);
+});

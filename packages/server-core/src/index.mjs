@@ -28,7 +28,7 @@ import {
 import { FAVICON_SVG, renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.6.33';
+export const SERVER_VERSION = '0.6.34';
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
 const MAX_STEPS_PER_BUCKET = 50_000;
@@ -1321,6 +1321,7 @@ export function createApp({
         // Check zero-PII device odometer for local DB deletion / history wipe
         // (skipped while paused on a mismatched non-family Google account)
         let odometerShrinkSummary = null;
+        let hasOdometerDbDrop = false;
         if (accountStatus !== 'mismatch' && body.odometer && typeof body.odometer === 'object') {
           const dbFiles = Math.max(0, Math.floor(Number(body.odometer.dbFiles) || 0));
           const allTimeSteps = Math.max(0, Math.floor(Number(body.odometer.allTimeSteps) || 0));
@@ -1331,22 +1332,38 @@ export function createApp({
           );
 
           if (prevOdo) {
-            const prevLastDb = Number(prevOdo.last_db_files ?? prevOdo.max_db_files ?? 0);
-            const prevLastSteps = Number(prevOdo.last_all_time_steps ?? prevOdo.max_all_time_steps ?? 0);
-            const prevLastTokens = Number(prevOdo.last_all_time_tokens ?? prevOdo.max_all_time_tokens ?? 0);
-            const dbDrop = Number(prevOdo.max_db_files || 0) - dbFiles;
-            const stepDrop = Number(prevOdo.max_all_time_steps || 0) - allTimeSteps;
-            const tokenDrop = Number(prevOdo.max_all_time_tokens || 0) - allTimeTokens;
+            const maxDb = Number(prevOdo.max_db_files || 0);
+            const maxSteps = Number(prevOdo.max_all_time_steps || 0);
+            const prevLastDb = Number(prevOdo.last_db_files ?? maxDb);
+            const prevLastSteps = Number(prevOdo.last_all_time_steps ?? maxSteps);
+            const dbDrop = maxDb - dbFiles;
+            const stepDrop = maxSteps - allTimeSteps;
             const freshDbDrop = prevLastDb - dbFiles;
             const freshStepDrop = prevLastSteps - allTimeSteps;
-            const freshTokenDrop = prevLastTokens - allTimeTokens;
-            const belowMax = (dbDrop >= 1 && stepDrop >= 5) || tokenDrop >= 100_000;
-            const droppedAgain = (freshDbDrop >= 1 && freshStepDrop >= 5) || freshTokenDrop >= 100_000;
-            if (belowMax && droppedAgain) {
-              odometerShrinkSummary =
-                freshDbDrop >= 1
+
+            // Require real conversation DB deletion (>=2 files w/ >=10 steps, or >=1 file w/ >=25 steps)
+            // OR a large step disappearance (>=50 steps AND >=2% of all-time steps) when DB count is unchanged.
+            // Avoid raw token-drop triggers because cacheRead makes a single normal turn 200k-400k+ tokens.
+            const belowMaxDb = (dbDrop >= 2 && stepDrop >= 10) || (dbDrop >= 1 && stepDrop >= 25);
+            const freshDbShrink = freshDbDrop >= 1 && freshStepDrop >= 5;
+            hasOdometerDbDrop = belowMaxDb && freshDbShrink;
+
+            const belowMaxStepsOnly = stepDrop >= 50 && (maxSteps > 0 ? stepDrop / maxSteps >= 0.02 : true);
+            const freshStepsOnly = freshStepDrop >= 50;
+            const hasOdometerStepWipe = !hasOdometerDbDrop && belowMaxStepsOnly && freshStepsOnly;
+
+            if (hasOdometerDbDrop || hasOdometerStepWipe) {
+              const recentOdoShrink = !hasOdometerDbDrop
+                ? await db.get(
+                    `SELECT id FROM integrity_events WHERE member_id = ? AND device_id = ? AND kind = 'odometer.shrink' AND detected_at >= ? LIMIT 1`,
+                    [member.id, deviceId, now - 6 * 60 * 60_000],
+                  )
+                : null;
+              if (!recentOdoShrink) {
+                odometerShrinkSummary = hasOdometerDbDrop
                   ? `${member.name} 本机保存的历史对话文件变少了（对话文件 ${prevLastDb} -> ${dbFiles} 个，累计轮次 ${prevLastSteps} -> ${allTimeSteps}）。可能原因：手动删除了聊天会话、清理了本地缓存或重装客户端。已上报到服务端的历史统计不受影响。`
-                  : `${member.name} 本机历史对话累计记录变少了（对话文件仍为 ${dbFiles} 个，累计轮次 ${prevLastSteps} -> ${allTimeSteps}）。可能原因：在 IDE 中撤回/重写了对话步骤、触发了上下文压缩，或删改了旧对话内容。已上报到服务端的历史统计不受影响。`;
+                  : `${member.name} 本机历史对话累计记录大幅减少（对话文件仍为 ${dbFiles} 个，累计轮次 ${prevLastSteps} -> ${allTimeSteps}）。可能原因：批量清理或删改了旧对话内容，或旧版客户端触发了长会话压缩。已上报到服务端的历史统计不受影响。`;
+              }
             }
           }
 
@@ -1367,31 +1384,57 @@ export function createApp({
           });
         }
 
-        // Log integrity events (stored server-side, never overwritable by client)
+        // Log integrity events (stored server-side, never overwritable by client).
+        // UPSERT_BUCKET_SQL always preserves high-water MAX() values silently; only escalate to a
+        // visible risk event / webhook when the rollback is corroborated by DB deletion or represents
+        // a material loss (so normal IDE compaction/retry drift never spams false-positive alerts).
         const integrityBlockedCount = rollbackFindings.length;
-        let rollbackSummaryText = '';
+        let rollbackAlertSummary = '';
         if (rollbackFindings.length > 0) {
-          const sample = rollbackFindings[0];
-          const hourLabel = fmtBoardHourZh(sample.hourMs, settings.timezoneOffsetMin);
-          const moreNote = rollbackFindings.length > 1 ? `，共涉及 ${rollbackFindings.length} 个时段` : '';
-          const isMildSingleDrop =
-            rollbackFindings.length === 1 &&
-            sample.prevUsd > 0 &&
-            (sample.prevUsd - sample.nextUsd) / sample.prevUsd < 0.35 &&
-            sample.nextSteps > 0;
-          const causeNote = isMildSingleDrop
-            ? '可能原因：在 IDE 中撤回/压缩了旧对话，或删除了少量历史消息。'
-            : '可能原因：删除了本地聊天记录或清理了对话数据库。';
-          rollbackSummaryText = `${member.name} 在 ${hourLabel} 时段的 ${sample.model} 用量记录变小了（从 $${sample.prevUsd.toFixed(2)} / ${sample.prevSteps} 轮 变为 $${sample.nextUsd.toFixed(2)} / ${sample.nextSteps} 轮${moreNote}）。${causeNote}系统已自动保留原数值，不会少算已用额度。`;
-          const recentRollback = await db.get(
-            `SELECT id FROM integrity_events WHERE member_id = ? AND device_id = ? AND kind = 'bucket.rollback' AND detected_at >= ? LIMIT 1`,
-            [member.id, deviceId, now - 30 * 60_000],
-          );
-          if (!recentRollback) {
-            writeStmts.push({
-              sql: 'INSERT INTO integrity_events (id, member_id, member_name, device_id, kind, severity, summary, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-              params: [randomId('int'), member.id, member.name, deviceId, 'bucket.rollback', 'high', rollbackSummaryText.slice(0, 400), now],
-            });
+          const scored = rollbackFindings.map((f) => {
+            const usdDrop = Math.max(0, (Number(f.prevUsd) || 0) - (Number(f.nextUsd) || 0));
+            const dropRatio = f.prevUsd > 0 ? usdDrop / f.prevUsd : 0;
+            const stepDrop = Math.max(0, (Number(f.prevSteps) || 0) - (Number(f.nextSteps) || 0));
+            return { ...f, usdDrop, dropRatio, stepDrop };
+          });
+          scored.sort((a, b) => b.usdDrop - a.usdDrop || b.stepDrop - a.stepDrop);
+          const sample = scored[0];
+          const totalUsdDrop = scored.reduce((acc, f) => acc + f.usdDrop, 0);
+          const isMaterialRollback =
+            hasOdometerDbDrop ||
+            (sample.usdDrop >= 3.0 && sample.dropRatio >= 0.5) ||
+            (scored.length >= 2 && totalUsdDrop >= 5.0);
+
+          if (isMaterialRollback) {
+            const hourLabel = fmtBoardHourZh(sample.hourMs, settings.timezoneOffsetMin);
+            const moreNote = scored.length > 1 ? `，共涉及 ${scored.length} 个时段` : '';
+            const causeNote = hasOdometerDbDrop
+              ? '可能原因：删除了本地聊天记录或清理了对话数据库。'
+              : '可能原因：删除了本地聊天记录、清理了对话数据库，或旧版客户端触发了长会话压缩。';
+            const candidateSummary = `${member.name} 在 ${hourLabel} 时段的 ${sample.model} 用量记录变小了（从 $${sample.prevUsd.toFixed(2)} / ${sample.prevSteps} 轮 变为 $${sample.nextUsd.toFixed(2)} / ${sample.nextSteps} 轮${moreNote}）。${causeNote}系统已自动保留原数值，不会少算已用额度。`;
+            const recentRollbacks =
+              (await db.all(
+                `SELECT id, summary, detected_at FROM integrity_events WHERE member_id = ? AND device_id = ? AND kind = 'bucket.rollback' AND detected_at >= ? ORDER BY detected_at DESC LIMIT 20`,
+                [member.id, deviceId, now - 24 * 60 * 60_000],
+              )) || [];
+            const sameHourLogged = recentRollbacks.some((r) => String(r.summary || '').includes(hourLabel));
+            const dailyCapReached = recentRollbacks.length >= 3;
+            if (!sameHourLogged && !dailyCapReached) {
+              rollbackAlertSummary = candidateSummary;
+              writeStmts.push({
+                sql: 'INSERT INTO integrity_events (id, member_id, member_name, device_id, kind, severity, summary, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                params: [
+                  randomId('int'),
+                  member.id,
+                  member.name,
+                  deviceId,
+                  'bucket.rollback',
+                  'high',
+                  rollbackAlertSummary.slice(0, 400),
+                  now,
+                ],
+              });
+            }
           }
         }
         if (odometerShrinkSummary) {
@@ -1403,7 +1446,7 @@ export function createApp({
               member.name,
               deviceId,
               'odometer.shrink',
-              rollbackFindings.length > 0 ? 'high' : 'warn',
+              hasOdometerDbDrop || rollbackAlertSummary ? 'high' : 'warn',
               odometerShrinkSummary.slice(0, 400),
               now,
             ],
@@ -1486,13 +1529,13 @@ export function createApp({
         const capSnap = await computeMemberCapsSnapshot(db, member, settings, now);
 
         // Fire deduped integrity webhook alerts
-        if (rollbackFindings.length > 0) {
+        if (rollbackAlertSummary) {
           await sendDedupedAlert({
             db,
             alertKey: `integrity:rollback:${member.id}:${capSnap.dateKey}`,
             kind: 'integrity.rollback',
-            title: `[${settings.boardTitle}] 检测到历史用量记录变小（已自动保留原值）`,
-            message: rollbackSummaryText,
+            title: `[${settings.boardTitle}] 检测到历史用量记录异常减少（已自动保留原值）`,
+            message: rollbackAlertSummary,
             settings,
             payload: { memberName: member.name, rollbackCount: rollbackFindings.length },
             now,

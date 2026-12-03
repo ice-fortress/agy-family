@@ -1314,3 +1314,51 @@ test('a rolling 31-day scan keeps the oldest bucket complete until the whole hou
     rmSync(temporary, { recursive: true, force: true });
   }
 });
+
+test('scanner retains compacted (status=5), cancelled (6), and error (7) steps and invalidates legacy scan-cache entries', async () => {
+  const { scanLocalUsage, SCAN_CACHE_VERSION } = await import('../packages/core/src/scanner.mjs');
+  const hour = Date.UTC(2026, 11, 2, 10, 0, 0);
+  const temporary = join(tmpdir(), `agf-compaction-${Date.now()}`);
+  const root = join(temporary, '.gemini', 'antigravity', 'conversations');
+  mkdirSync(root, { recursive: true });
+  const dbPath = join(root, 'long-session.db');
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec('CREATE TABLE steps (id INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB)');
+    const ins = db.prepare('INSERT INTO steps (step_type, status, metadata) VALUES (?, ?, ?)');
+    ins.run(15, 3, makeStepMetadata({ tsMs: hour + 60_000, modelEnum: 1530, input: 100_000, output: 10_000, cacheRead: 500_000 }));
+    ins.run(15, 3, makeStepMetadata({ tsMs: hour + 120_000, modelEnum: 1530, input: 80_000, output: 8_000, cacheRead: 400_000 }));
+    // In-progress step (status=2) must NOT be counted until finalized
+    ins.run(15, 2, makeStepMetadata({ tsMs: hour + 180_000, modelEnum: 1530, input: 50_000, output: 1_000, cacheRead: 0 }));
+
+    const s1 = await scanLocalUsage({ home: temporary });
+    assert.equal(s1.entries.length, 2);
+    assert.equal(s1.odometer.allTimeSteps, 2);
+    assert.equal(s1.nextCache[dbPath].v, SCAN_CACHE_VERSION);
+
+    // Simulate Antigravity automatic context compaction flipping oldest step from status=3 -> status=5,
+    // plus cancelled (6) and error-with-usage (7) turns.
+    db.prepare('UPDATE steps SET status = 5 WHERE id = 1').run();
+    ins.run(15, 6, makeStepMetadata({ tsMs: hour + 240_000, modelEnum: 1530, input: 40_000, output: 4_000, cacheRead: 100_000 }));
+    ins.run(15, 7, makeStepMetadata({ tsMs: hour + 300_000, modelEnum: 1530, input: 20_000, output: 2_000, cacheRead: 50_000 }));
+
+    const s2 = await scanLocalUsage({ home: temporary, fileCache: s1.nextCache });
+    assert.equal(s2.entries.length, 4, 'compacted status=5 plus status=6/7 billed steps must all be retained');
+    assert.equal(s2.odometer.allTimeSteps, 4);
+    assert.equal(
+      s2.odometer.allTimeTokens,
+      100_000 + 10_000 + 500_000 + 80_000 + 8_000 + 400_000 + 40_000 + 4_000 + 100_000 + 20_000 + 2_000 + 50_000,
+    );
+
+    // Legacy scan-cache entry (missing `v`) MUST be invalidated and rescanned even when stat matches
+    const legacyEntry = { ...s2.nextCache[dbPath], entries: [] };
+    delete legacyEntry.v;
+    const s3 = await scanLocalUsage({ home: temporary, fileCache: { [dbPath]: legacyEntry } });
+    assert.equal(s3.cachedDbs, 0, 'legacy scan-cache without schema version must not serve stale entries');
+    assert.equal(s3.scannedDbs, 1);
+    assert.equal(s3.entries.length, 4);
+  } finally {
+    db.close();
+    rmSync(temporary, { recursive: true, force: true });
+  }
+});

@@ -2,6 +2,12 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.34] - 2026-12-03
+
+### Fixed & Improved
+- **Retain context-compacted Antigravity turns in local scanner (`packages/core/src/scanner.mjs`)**: Expanded step scanning from `status = 3` only to `status IN (3, 5, 6, 7)` (including Antigravity's automatic context-compacted `status = 5` steps, plus cancelled/error turns that still carry finalized usage metadata) and bumped `SCAN_CACHE_VERSION = 2` to invalidate legacy caches automatically. Eliminates false usage rollbacks during normal long conversations and stops undercounting already-compacted history.
+- **Eliminate false-positive risk alerts (`packages/server-core/src/index.mjs`)**: Server still silently locks high-water `MAX()` values on every bucket drop, but now only escalates to a visible risk event / webhook on material wipes (DB deletion corroborated, single-hour drop `>= $3` & `>= 50%`, or multi-hour drop `>= $5`) with 24-hour per-hour deduplication (max 3/day per device). Replaced raw `100k` cache-inclusive token odometer triggers with real DB-deletion / `>= 50` steps & `>= 2%` thresholds.
+
 ## [0.6.33] - 2026-12-03
 
 ### Changed

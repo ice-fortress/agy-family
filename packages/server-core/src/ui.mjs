@@ -217,11 +217,22 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     border-radius: 50%;
     background: var(--good);
     flex-shrink: 0;
-    transition: background 0.15s ease;
+    transition: background 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
   }
   .sync-dot.paused {
     background: var(--muted);
     opacity: 0.6;
+  }
+  .sync-dot.fetching {
+    background: var(--primary);
+    animation: agf-dot-pulse 0.9s ease-in-out infinite;
+  }
+  .sync-dot.error {
+    background: var(--warn);
+  }
+  @keyframes agf-dot-pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.4; transform: scale(0.82); }
   }
   .sync-sep {
     opacity: 0.45;
@@ -2396,7 +2407,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.27 · 点击查看更新方式">v0.6.27</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.28 · 点击查看更新方式">v0.6.28</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2592,7 +2603,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono" id="footerVersion">agy-family v0.6.27 · MIT</span>
+    <span class="mono" id="footerVersion">agy-family v0.6.28 · MIT</span>
   </footer>
 </main>
 
@@ -2626,7 +2637,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.27</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.28</div>
       </div>
     </aside>
 
@@ -3217,15 +3228,21 @@ function applyI18n() {
   }
   const rfBtn = document.getElementById('refreshBtn');
   if (rfBtn) rfBtn.title = lang === 'zh' ? '立即刷新' : 'Refresh now';
+  const updLine = document.getElementById('updatedLine');
+  if (updLine) {
+    updLine.title = lang === 'zh'
+      ? '页面最后拉取时间（成员端数据按「配额与规则」中的同步间隔上报）'
+      : 'Last board refresh time (member devices upload on the configured sync interval)';
+  }
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.27');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.28');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.27';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.28';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3242,7 +3259,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.27').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.28').replace(/^v/i, '').trim();
   const upgradeCmd = 'npm i -g agy-family@latest && agy-family hook on && agy-family sync';
   if (lang === 'zh') {
     el.innerHTML =
@@ -3395,12 +3412,32 @@ function renderInitialSkeleton() {
   }
 }
 
+let boardInFlight = false;
+let boardAbortCtrl = null;
+let boardAuthGated = false;
+
 async function fetchBoard(opts) {
   const triggerBtn = opts && opts.triggerBtn ? opts.triggerBtn : null;
   const silent = Boolean(opts && opts.silent);
+  if (silent && (boardInFlight || boardAuthGated)) return;
+  if (!silent && boardAbortCtrl) {
+    try { boardAbortCtrl.abort(); } catch {}
+  }
+  if (autoRefreshTimer) {
+    clearTimeout(autoRefreshTimer);
+    autoRefreshTimer = null;
+  }
+
   const seq = ++boardReqSeq;
   const rfBtn = document.getElementById('refreshBtn');
+  const dot = document.getElementById('syncDot');
   const shell = document.getElementById('app');
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  let timedOut = false;
+  const timeoutId = ctrl ? setTimeout(() => { timedOut = true; try { ctrl.abort(); } catch {} }, 15000) : null;
+  boardInFlight = true;
+  boardAbortCtrl = ctrl;
+  if (dot) dot.classList.add('fetching');
 
   if (!silent) {
     if (rfBtn) rfBtn.classList.add('spinning');
@@ -3419,9 +3456,15 @@ async function fetchBoard(opts) {
 
   const qs = buildBoardQueryParams(true);
   try {
-    const res = await fetch('/api/board?' + qs.toString(), { headers: viewHeaders(), credentials: 'same-origin' });
+    const res = await fetch('/api/board?' + qs.toString(), {
+      headers: viewHeaders(),
+      credentials: 'same-origin',
+      cache: 'no-store',
+      ...(ctrl ? { signal: ctrl.signal } : {}),
+    });
     if (seq !== boardReqSeq) return;
     if (res.status === 401 || res.status === 429) {
+      boardAuthGated = true;
       const errJson = await res.json().catch(() => ({}));
       const authMode = errJson.authMode || 'view-key';
       if (authMode === 'cli-only') {
@@ -3497,8 +3540,16 @@ async function fetchBoard(opts) {
       });
       return;
     }
+    if (!res.ok) {
+      throw new Error('HTTP ' + res.status);
+    }
     const data = await res.json();
     if (seq !== boardReqSeq) return;
+    boardAuthGated = false;
+    if (dot) {
+      dot.classList.remove('error');
+      dot.title = '';
+    }
     if (data.viewer) {
       isAdminSession = Boolean(data.viewer.isAdmin);
       if (data.viewer.memberId && !myMemberId) {
@@ -3517,16 +3568,32 @@ async function fetchBoard(opts) {
     if (expandedMemberId) {
       loadMemberDetail(expandedMemberId, { silent });
     }
-  } finally {
-    if (seq === boardReqSeq && !silent) {
-      if (fetchDimTimer) {
-        clearTimeout(fetchDimTimer);
-        fetchDimTimer = null;
+  } catch (err) {
+    if (seq === boardReqSeq && (timedOut || err?.name !== 'AbortError')) {
+      if (dot) {
+        dot.classList.add('error');
+        dot.title = lang === 'zh'
+          ? '刷新失败（' + (timedOut ? '请求超时' : (err?.message || '网络异常')) + '），将自动重试'
+          : 'Refresh failed (' + (timedOut ? 'timeout' : (err?.message || 'network error')) + '), retrying automatically';
       }
-      if (shell) shell.classList.remove('is-fetching');
-      clearTabLoadingSpinners();
-      setTopProgress(false);
-      if (rfBtn) setTimeout(() => rfBtn.classList.remove('spinning'), 220);
+    }
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+    if (seq === boardReqSeq) {
+      boardInFlight = false;
+      if (boardAbortCtrl === ctrl) boardAbortCtrl = null;
+      if (dot) dot.classList.remove('fetching');
+      if (!silent) {
+        if (fetchDimTimer) {
+          clearTimeout(fetchDimTimer);
+          fetchDimTimer = null;
+        }
+        if (shell) shell.classList.remove('is-fetching');
+        clearTabLoadingSpinners();
+        setTopProgress(false);
+        if (rfBtn) setTimeout(() => rfBtn.classList.remove('spinning'), 220);
+      }
+      if (!boardAuthGated) scheduleAutoRefresh();
     }
   }
 }
@@ -5490,9 +5557,9 @@ function formatRefreshLabel(sec) {
   return Math.round(sec / 60) + 'm';
 }
 
-function scheduleAutoRefresh() {
+function scheduleAutoRefresh(delayOverrideMs) {
   if (autoRefreshTimer) {
-    clearInterval(autoRefreshTimer);
+    clearTimeout(autoRefreshTimer);
     autoRefreshTimer = null;
   }
   const sel = document.getElementById('autoRefreshSelect');
@@ -5500,11 +5567,29 @@ function scheduleAutoRefresh() {
   if (sel) updateCustomSelectTrigger(sel);
   const dot = document.getElementById('syncDot');
   if (dot) dot.classList.toggle('paused', autoRefreshSec <= 0);
-  if (autoRefreshSec > 0) {
-    autoRefreshTimer = setInterval(() => {
-      if (document.hidden) return;
+  if (autoRefreshSec > 0 && !boardInFlight && !boardAuthGated) {
+    const delay = typeof delayOverrideMs === 'number' && delayOverrideMs >= 0
+      ? delayOverrideMs
+      : autoRefreshSec * 1000;
+    autoRefreshTimer = setTimeout(() => {
+      autoRefreshTimer = null;
+      if (document.hidden) {
+        scheduleAutoRefresh();
+        return;
+      }
       fetchBoard({ silent: true }).catch(() => {});
-    }, autoRefreshSec * 1000);
+    }, delay);
+  }
+}
+
+function maybeWakeAutoRefresh() {
+  if (document.hidden || autoRefreshSec <= 0 || boardInFlight || boardAuthGated) return;
+  const elapsed = Date.now() - lastBoardFetchedAt;
+  const intervalMs = autoRefreshSec * 1000;
+  if (elapsed >= intervalMs) {
+    fetchBoard({ silent: true }).catch(() => {});
+  } else if (!autoRefreshTimer) {
+    scheduleAutoRefresh(Math.max(300, intervalMs - elapsed));
   }
 }
 
@@ -5512,23 +5597,30 @@ document.getElementById('autoRefreshSelect')?.addEventListener('change', (ev) =>
   const n = Number(ev.target.value);
   autoRefreshSec = ALLOWED_REFRESH_SECS.includes(n) ? n : 30;
   localStorage.setItem('agf_refresh_sec', String(autoRefreshSec));
-  scheduleAutoRefresh();
   showToast(
     autoRefreshSec > 0
       ? (lang === 'zh' ? '已设为每 ' + formatRefreshLabel(autoRefreshSec) + ' 自动刷新' : 'Auto-refresh set to every ' + formatRefreshLabel(autoRefreshSec))
       : (lang === 'zh' ? '已关闭自动刷新' : 'Auto-refresh turned off'),
   );
-});
-
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && autoRefreshSec > 0 && Date.now() - lastBoardFetchedAt >= autoRefreshSec * 1000) {
-    fetchBoard({ silent: true }).catch(() => {});
+  if (autoRefreshSec > 0 && !boardInFlight && !boardAuthGated) {
+    const elapsed = Date.now() - lastBoardFetchedAt;
+    const intervalMs = autoRefreshSec * 1000;
+    if (elapsed >= intervalMs) {
+      scheduleAutoRefresh();
+      fetchBoard({ silent: true }).catch(() => {});
+    } else {
+      scheduleAutoRefresh(Math.max(300, intervalMs - elapsed));
+    }
+  } else {
+    scheduleAutoRefresh();
   }
 });
 
+document.addEventListener('visibilitychange', maybeWakeAutoRefresh);
+window.addEventListener('focus', maybeWakeAutoRefresh);
+
 document.getElementById('refreshBtn')?.addEventListener('click', () => {
   fetchBoard();
-  scheduleAutoRefresh();
 });
 
 function fmtShortDate(isoKey) {

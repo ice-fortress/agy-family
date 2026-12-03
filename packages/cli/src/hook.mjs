@@ -749,7 +749,7 @@ export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(),
   const { payload, scan, nextSyncedHashes, nextAccountLedger } = await buildSyncPayload({
     deviceId,
     clientKind: 'cli',
-    clientVersion: '0.6.27',
+    clientVersion: '0.6.28',
     home,
     fileCache: cache,
     syncedHashes: prevHashes,

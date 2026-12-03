@@ -2,6 +2,13 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.28] - 2026-12-02
+
+### Fixed
+- **Reliable board auto-refresh without slow-network livelock (`packages/server-core/src/ui.mjs`)**:
+  - Replaced overlapping `setInterval` polling with chained `setTimeout` scheduled after each `/api/board` request finishes, plus an in-flight guard (`boardInFlight`) so slow network / proxy responses exceeding `5s` are no longer cancelled by the next tick (`seq !== boardReqSeq`).
+  - Added `cache: 'no-store'`, a `15s` `AbortController` timeout, HTTP non-OK status handling, visual dot pulse/error indicator (`#syncDot.fetching` / `.error`), immediate refresh when switching to a shorter interval, and `window.focus` wakeup alongside `visibilitychange`.
+
 ## [0.6.27] - 2026-12-02
 
 ### Changed

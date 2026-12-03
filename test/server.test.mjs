@@ -2033,6 +2033,9 @@ test('dashboard UI renders valid inline script, defined CSS tokens, and no unnec
   assert.match(html, /--primary-soft:/, 'light/dark theme tokens must define --primary-soft');
   assert.match(html, /--danger-soft:/, 'light/dark theme tokens must define --danger-soft');
   assert.match(html, /\.row-2\s*\{[^}]*align-items:\s*start/, '.row-2 form grids should top-align labels');
+  assert.match(scriptMatch[1], /cache:\s*'no-store'/, 'board polling should disable browser cache');
+  assert.match(scriptMatch[1], /boardInFlight/, 'silent auto-refresh must guard against overlapping in-flight fetches');
+  assert.doesNotMatch(scriptMatch[1], /autoRefreshTimer\s*=\s*setInterval/, 'auto-refresh must use chained setTimeout rather than overlapping setInterval');
 });
 
 test('quota sync hardening: stale/partial upsert guard, fresh equal-% confirmation clears stale, 5h & cross-member alerts, ghost-drop detection, anti-tamper dedup, and webhook response verification', async () => {

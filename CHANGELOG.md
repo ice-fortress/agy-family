@@ -2,6 +2,11 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.36] - 2026-12-03
+
+### Improved
+- **Clean 3-row member identity column (`packages/server-core/src/ui.mjs`)**: Reorganized the member table's left cell into three structured rows — (1) name, role/self & alert-only badges (removing redundant shared-pool `5h/wk` badges and bulky verified pills), (2) online status + inline green-checked verified email, and (3) dedicated device/client-version/IP sub-row without dangling `·` separators — and rebalanced column widths (`+38px` for the member column) with top-aligned expand chevrons.
+
 ## [0.6.35] - 2026-12-03
 
 ### Improved

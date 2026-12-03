@@ -1244,10 +1244,10 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   th:last-child, td:last-child { padding-right: 16px; padding-left: 12px; }
   th.r, td.r { text-align: right; }
   th.c, td.c { text-align: center; }
-  th.col-cap { width: 180px; }
-  th.col-share { width: 118px; }
-  th.col-tok { width: 150px; }
-  th.col-model { width: 186px; }
+  th.col-cap { width: 168px; }
+  th.col-share { width: 112px; }
+  th.col-tok { width: 140px; }
+  th.col-model { width: 176px; }
   td {
     padding: 11px 10px;
     border-bottom: 1px solid var(--hairline-soft);
@@ -1267,11 +1267,12 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     border-bottom: 1px solid var(--hairline);
   }
 
-  .member-cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .member-cell { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
   .member-info { min-width: 0; flex: 1; }
   .toggle-tri {
     width: 18px;
     height: 18px;
+    margin-top: 2px;
     border-radius: 5px;
     display: inline-grid;
     place-items: center;
@@ -1290,12 +1291,39 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 5px;
-    row-gap: 2px;
+    gap: 3px 10px;
+    margin-top: 4px;
+    line-height: 1.35;
+  }
+  .member-dev-row {
+    font-size: 10.5px;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 3px 7px;
     margin-top: 3px;
+    line-height: 1.35;
+  }
+  .member-dev-row .ntag { padding: 0 5px; font-size: 10px; line-height: 1.5; letter-spacing: 0; }
+  .member-dev-plat { color: var(--body); font-weight: 500; white-space: nowrap; }
+  .member-dev-net { opacity: 0.9; white-space: nowrap; }
+  .member-email-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--body);
+    min-width: 0;
+    word-break: break-all;
+  }
+  .acct-check-ico {
+    color: var(--good);
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
   }
   .meta-sep { color: var(--muted-soft); user-select: none; }
-  .meta-chunk { display: inline-flex; align-items: center; gap: 5px; }
+  .meta-chunk { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
   .nw { white-space: nowrap; }
   .live-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
   .live-dot.on { background: var(--good); }
@@ -2638,7 +2666,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.35 · 点击查看更新方式">v0.6.35</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.36 · 点击查看更新方式">v0.6.36</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2834,7 +2862,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono" id="footerVersion">agy-family v0.6.35 · MIT</span>
+    <span class="mono" id="footerVersion">agy-family v0.6.36 · MIT</span>
   </footer>
 </main>
 
@@ -2868,7 +2896,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.35</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.36</div>
       </div>
     </aside>
 
@@ -3469,12 +3497,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.35');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.36');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.35';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.36';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3491,7 +3519,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.35').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.36').replace(/^v/i, '').trim();
   const upgradeCmd = 'npm i -g agy-family@latest && agy-family hook on && agy-family sync';
   if (lang === 'zh') {
     el.innerHTML =
@@ -4594,13 +4622,12 @@ function renderMemberRows(d) {
     const integrityTag = m.integrityFlags7d > 0
       ? '<span class="ntag ntag-over" title="' + esc(lang === 'zh' ? '近 7 天检测到 ' + m.integrityFlags7d + ' 条异常风险记录，点击该行展开查看具体说明' : m.integrityFlags7d + ' risk event(s) detected in the past 7 days — click row for details') + '">' + (lang === 'zh' ? '风险 ' : 'Risk ') + m.integrityFlags7d + '</span>'
       : '';
-    const acctTag = m.accountStatus === 'verified'
-      ? '<span class="ntag ntag-good" title="' + esc(lang === 'zh' ? 'SHA-256 指纹已核验为家庭组绑定邮箱' : 'Verified Google Family email SHA-256') + '">' + esc(t('acctVerified')) + '</span>'
-      : m.accountStatus === 'mismatch'
-        ? '<span class="ntag ntag-warn" title="' + esc(lang === 'zh' ? '当前已切换到其他 Google 账号，期间用量自动免计' : 'Switched to a non-family Google account; usage excluded') + '">' + esc(t('acctMismatch')) + '</span>'
-        : m.accountStatus === 'unknown'
-          ? '<span class="ntag ntag-gray" title="' + esc(lang === 'zh' ? '已绑定邮箱指纹，等待客户端下次同步核验' : 'Email bound; awaiting next client sync') + '">' + esc(t('acctPending')) + '</span>'
-          : '';
+    // Only surface non-normal account states as loud pills on Row 1; verified accounts show a clean green check beside email on Row 2.
+    const acctAlertTag = m.accountStatus === 'mismatch'
+      ? '<span class="ntag ntag-warn" title="' + esc(lang === 'zh' ? '当前已切换到其他 Google 账号，期间用量自动免计' : 'Switched to a non-family Google account; usage excluded') + '">' + esc(t('acctMismatch')) + '</span>'
+      : m.accountStatus === 'unknown'
+        ? '<span class="ntag ntag-gray" title="' + esc(lang === 'zh' ? '已绑定邮箱指纹，等待客户端下次同步核验' : 'Email bound; awaiting next client sync') + '">' + esc(t('acctPending')) + '</span>'
+        : '';
 
     const quotaSuffix = m.isAutoQuota ? '' : (lang === 'zh' ? ' (指定)' : ' (pin)');
     let meterLeft = '';
@@ -4683,55 +4710,45 @@ function renderMemberRows(d) {
     if (hasPlanSplit && m.usedUsd > 0) subParts.push((lang === 'zh' ? '分摊 ' : 'split ') + fmtMoney(m.estPlanSplit, planCur));
     subParts.push((lang === 'zh' ? '参考 ' : 'ref ') + fmtUsd(m.usedUsd));
 
-    const emailHintHtml = m.emailHint
-      ? '<span class="meta-chunk"><span class="meta-sep">·</span><span class="mono" style="color:var(--body)">' + esc(m.emailHint) + '</span></span>'
-      : '';
+    const verifiedCheckSvg = '<span class="acct-check-ico" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.5"/><path d="M5.2 8.2L7.1 10.1L11 6.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>';
+    const verifiedTip = lang === 'zh' ? 'SHA-256 指纹已核验为家庭组绑定邮箱' : 'Verified Google Family email SHA-256';
+    const emailRowItem = m.emailHint
+      ? '<span class="member-email-item mono"' + (m.accountStatus === 'verified' ? ' title="' + esc(verifiedTip) + '"' : '') + '>' +
+          (m.accountStatus === 'verified' ? verifiedCheckSvg : '') +
+          '<span>' + esc(m.emailHint) + '</span>' +
+        '</span>'
+      : (m.accountStatus === 'verified'
+          ? '<span class="member-email-item" style="color:var(--good)" title="' + esc(verifiedTip) + '">' + verifiedCheckSvg + '<span>' + esc(lang === 'zh' ? '家庭组号已核验' : 'Family acct verified') + '</span></span>'
+          : '');
     const curServerVer = d.serverVersion || boardServerVersion || adminServerVersion || '';
     const clientVerTag = renderClientVersionTag(m.lastClientKind, m.lastClientVersion, curServerVer, { showUnknown: Boolean(m.lastSeenAt) });
-    const mqMem = m.subscriptionQuota || null;
-    let memQuotaTag = '';
-    if (mqMem && mqMem.gemini) {
-      const g5 = mqMem.gemini.fiveHourPct;
-      const gw = mqMem.gemini.weeklyPct;
-      const qBits = [];
-      if (g5 !== null && g5 !== undefined) qBits.push('5h ' + Math.round(Number(g5)) + '%');
-      if (gw !== null && gw !== undefined) qBits.push((lang === 'zh' ? '周 ' : 'wk ') + Math.round(Number(gw)) + '%');
-      if (qBits.length) {
-        const qCls = mqMem.status === 'limited' ? 'ntag-over' : (mqMem.status === 'low' ? 'ntag-warn' : 'ntag-gray');
-        const tipParts = [];
-        if (mqMem.planTier) tipParts.push(mqMem.planTier);
-        if (g5 !== null && g5 !== undefined) tipParts.push('Gemini 5h: ' + g5 + '%');
-        if (gw !== null && gw !== undefined) tipParts.push('Gemini wk: ' + gw + '%');
-        if (mqMem.thirdParty?.fiveHourPct !== null && mqMem.thirdParty?.fiveHourPct !== undefined) {
-          tipParts.push('Claude 5h: ' + mqMem.thirdParty.fiveHourPct + '%');
-        }
-        if (mqMem.thirdParty?.weeklyPct !== null && mqMem.thirdParty?.weeklyPct !== undefined) {
-          tipParts.push('Claude wk: ' + mqMem.thirdParty.weeklyPct + '%');
-        }
-        if (mqMem.observedAt) tipParts.push(fmtAgo(mqMem.observedAt));
-        memQuotaTag = '<span class="ntag ' + qCls + ' mono" title="' + esc(tipParts.join(' · ')) + '">' + esc(qBits.join(' · ')) + '</span>';
-      }
+
+    const devRowParts = [];
+    if (m.lastPlatform) {
+      devRowParts.push('<span class="member-dev-plat mono">' + esc(m.lastPlatform) + '</span>');
     }
-    const devMetaBits = [];
-    if (m.lastPlatform) devMetaBits.push(m.lastPlatform);
+    if (clientVerTag) {
+      devRowParts.push(clientVerTag);
+    }
     if (m.lastMaskedIp && m.lastMaskedIp !== 'local') {
-      devMetaBits.push(m.lastMaskedIp + (m.lastCountry ? ' (' + m.lastCountry + ')' : ''));
+      devRowParts.push('<span class="member-dev-net mono">' + esc(m.lastMaskedIp + (m.lastCountry ? ' (' + m.lastCountry + ')' : '')) + '</span>');
     } else if (m.lastCountry) {
-      devMetaBits.push(m.lastCountry);
+      devRowParts.push('<span class="member-dev-net mono">' + esc(m.lastCountry) + '</span>');
     }
     if ((m.deviceCount || 0) >= 2) {
-      devMetaBits.push(m.deviceCount + (lang === 'zh' ? ' 台设备' : ' dev'));
+      devRowParts.push('<span class="member-dev-net mono">' + esc(m.deviceCount + (lang === 'zh' ? ' 台设备' : ' dev')) + '</span>');
     }
-    const devMetaHtml = devMetaBits.length
-      ? devMetaBits.map((bit) => '<span class="meta-chunk"><span class="meta-sep">·</span><span class="mono" style="opacity:.88">' + esc(bit) + '</span></span>').join('')
+    const devRowHtml = devRowParts.length
+      ? '<div class="member-dev-row">' + devRowParts.join('') + '</div>'
       : '';
 
     let rowHtml = '<tr class="member-row' + (isMe ? ' is-me' : '') + (isExpanded ? ' is-expanded' : '') + '" data-member-id="' + esc(m.id) + '">' +
       '<td><div class="member-cell">' +
         '<span class="toggle-tri' + (isExpanded ? ' open' : '') + '">' + triSvg + '</span>' +
         '<div class="member-info">' +
-          '<div class="member-name-row"><span class="dot" style="background:' + esc(m.color) + '"></span><span class="member-name">' + esc(m.name) + '</span>' + roleTag + meTag + acctTag + clientVerTag + memQuotaTag + statusTag + integrityTag + '</div>' +
-          '<div class="member-sub"><span class="meta-chunk"><span class="live-dot ' + (m.online ? 'on' : 'off') + '"></span><span>' + esc(m.online ? t('online') : t('offline')) + ' ' + esc(fmtAgo(m.lastSeenAt)) + '</span></span>' + emailHintHtml + devMetaHtml + '</div>' +
+          '<div class="member-name-row"><span class="dot" style="background:' + esc(m.color) + '"></span><span class="member-name">' + esc(m.name) + '</span>' + roleTag + meTag + statusTag + acctAlertTag + integrityTag + '</div>' +
+          '<div class="member-sub"><span class="meta-chunk"><span class="live-dot ' + (m.online ? 'on' : 'off') + '"></span><span>' + esc(m.online ? t('online') : t('offline')) + ' ' + esc(fmtAgo(m.lastSeenAt)) + '</span></span>' + emailRowItem + '</div>' +
+          devRowHtml +
         '</div>' +
       '</div></td>' +
       '<td><div class="meter-box"' + (meterTip ? ' title="' + esc(meterTip) + '"' : '') + '>' +

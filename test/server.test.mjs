@@ -2044,6 +2044,9 @@ test('dashboard UI renders valid inline script, defined CSS tokens, and no unnec
   assert.match(html, /\.d7-avg-line\s*\{/, 'member detail 7d trend should include average reference line');
   assert.match(html, /\.d7-readout\s*\{/, 'member detail 7d trend should include interactive day readout bar');
   assert.match(scriptMatch[1], /pinnedD7ByMember/, 'member detail 7d trend should preserve clicked day selection across refreshes');
+  assert.match(html, /\.member-dev-row\s*\{/, 'member left cell should render device/version/IP on a dedicated 3rd row');
+  assert.match(html, /\.acct-check-ico\s*\{/, 'verified family email should render inline green check icon beside email');
+  assert.doesNotMatch(scriptMatch[1], /<span class="meta-sep">·<\/span>/, 'member rows should avoid dangling dot separators across wraps');
 });
 
 test('quota sync hardening: stale/partial upsert guard, fresh equal-% confirmation clears stale, 5h & cross-member alerts, ghost-drop detection, anti-tamper dedup, and webhook response verification', async () => {

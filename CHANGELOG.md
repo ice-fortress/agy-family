@@ -2,6 +2,11 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.33] - 2026-12-03
+
+### Changed
+- **Same-denominator quota progress display (`packages/server-core/src/ui.mjs`, `packages/server-core/src/index.mjs`)**: Replaced ambiguous `已用 403.5% / 限额 20%` (mixing personal-quota % with family-pool %) with same-denominator pool percentages (`已用 80.7% / 限额 20%`), surfacing overage clearly as `超出 4.0×` / `超额 +60.7%（达限额 4.0 倍）` across the member table, expanded member detail drawer, tooltips, and quota webhook alerts.
+
 ## [0.6.32] - 2026-12-03
 
 ### Changed

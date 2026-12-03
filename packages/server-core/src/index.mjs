@@ -28,7 +28,7 @@ import {
 import { FAVICON_SVG, renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.6.32';
+export const SERVER_VERSION = '0.6.33';
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
 const MAX_STEPS_PER_BUCKET = 50_000;
@@ -468,15 +468,20 @@ async function maybeAlertMemberQuotaThresholds({
     let modeLabel = `组内实际占比 ${tm.sharePct}%（分配份额 ${tm.quotaPct}%，相对进度 ${tm.quotaUsedPct}%）`;
     let alertKey = `quota:today:${tm.id}:${dateKey}:${tm.quotaStatus}`;
     let alertPrefix = '今日';
+    const overDiff = Math.round(Math.max(0, Number(tm.poolUsedPct || 0) - Number(tm.quotaPct || 0)) * 10) / 10;
+    const overMult = Number(tm.quotaPct) > 0 ? Math.round((Number(tm.poolUsedPct || 0) / Number(tm.quotaPct)) * 10) / 10 : 0;
+    const poolProgressNote = overDiff > 0
+      ? `已消耗总池 ${tm.poolUsedPct}% / 限额 ${tm.quotaPct}%（超额 +${overDiff}%，${overMult >= 1.5 ? `达限额 ${overMult} 倍` : `达个人限额 ${tm.quotaUsedPct}%`}）`
+      : `已消耗总池 ${tm.poolUsedPct}% / 限额 ${tm.quotaPct}%（达个人限额 ${tm.quotaUsedPct}%）`;
     if (todayBoard.summary.quotaMode === 'pool') {
-      modeLabel = `已用个人池份额 ${tm.quotaUsedPct}%（占总池 ${tm.poolUsedPct}% / 分配份额 ${tm.quotaPct}%）`;
+      modeLabel = poolProgressNote;
     } else if (isSubQuotaMode) {
       const limPool = tm.limitingQuotaPool || 'gemini';
       const poolLabel = limPool === 'thirdParty' ? 'Claude 周额度' : 'Gemini 周额度';
       const poolResetAt = todayBoard.summary.subscriptionPools?.[limPool]?.resetAt || weekKey;
       alertKey = `quota:sub:${limPool}:${tm.id}:${poolResetAt}:${tm.quotaStatus}`;
       alertPrefix = `本轮${poolLabel}`;
-      modeLabel = `已用个人限额 ${tm.quotaUsedPct}%（占总池 ${tm.poolUsedPct}% / 分配份额 ${tm.quotaPct}%）`;
+      modeLabel = poolProgressNote;
     }
     await sendDedupedAlert({
       db,

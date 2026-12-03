@@ -2449,7 +2449,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.32 · 点击查看更新方式">v0.6.32</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.33 · 点击查看更新方式">v0.6.33</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2645,7 +2645,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono" id="footerVersion">agy-family v0.6.32 · MIT</span>
+    <span class="mono" id="footerVersion">agy-family v0.6.33 · MIT</span>
   </footer>
 </main>
 
@@ -2679,7 +2679,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.32</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.33</div>
       </div>
     </aside>
 
@@ -3279,12 +3279,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.32');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.33');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.32';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.33';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3301,7 +3301,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.32').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.33').replace(/^v/i, '').trim();
   const upgradeCmd = 'npm i -g agy-family@latest && agy-family hook on && agy-family sync';
   if (lang === 'zh') {
     el.innerHTML =
@@ -3929,16 +3929,29 @@ async function loadMemberDetail(memberId, opts) {
     const subPoolItem = (lbl, poolObj) => {
       if (!poolObj || !poolObj.available) return '';
       const st = poolObj.status || 'ok';
-      const barPct = Math.min(100, Number(poolObj.quotaUsedPct) || 0);
+      const usedPool = Number(poolObj.memberPoolPct) || 0;
+      const relPct = Number(poolObj.quotaUsedPct) || 0;
+      const barPct = Math.min(100, relPct);
       const cd = fmtResetCountdown(poolObj.resetInMs);
-      const poolTxt = (lang === 'zh' ? '总池 ' : 'Pool ') + (poolObj.memberPoolPct || 0) + '% / ' + quotaPct + '%';
+      const overDiff = Math.round(Math.max(0, usedPool - quotaPct) * 10) / 10;
+      const multiple = quotaPct > 0 ? Math.round((usedPool / quotaPct) * 10) / 10 : 0;
+      let subLeft = '';
+      if (usedPool <= 0) {
+        subLeft = lang === 'zh' ? '本轮暂未消耗' : 'No usage this cycle';
+      } else if (st === 'over' && overDiff > 0) {
+        subLeft = lang === 'zh'
+          ? '超额 +' + overDiff + '%（' + (multiple >= 1.5 ? '达限额 ' + multiple + ' 倍' : '达个人限额 ' + relPct + '%') + '）'
+          : 'Over +' + overDiff + '% (' + (multiple >= 1.5 ? multiple + '× limit' : relPct + '% of limit') + ')';
+      } else {
+        subLeft = lang === 'zh' ? '达个人限额 ' + relPct + '%' : relPct + '% of personal limit';
+      }
       const resetTxt = cd ? (lang === 'zh' ? cd + ' 后重置' : 'resets in ' + cd) : '';
       return '<div>' +
         '<div class="detail-win-head" style="margin-bottom:2px">' +
           '<span style="color:var(--body)">' + esc(lbl) + '</span>' +
-          '<span class="mono"><strong style="color:var(--ink)">' + (lang === 'zh' ? '已用 ' : 'Used ') + (poolObj.quotaUsedPct || 0) + '%</strong></span>' +
+          '<span class="mono"><strong class="meter-pct ' + esc(st) + '">' + usedPool + '%</strong> <span style="color:var(--muted)">/ ' + quotaPct + '%</span></span>' +
         '</div>' +
-        '<div class="detail-win-sub mono"><span>' + esc(poolTxt) + '</span>' + (resetTxt ? '<span>' + esc(resetTxt) + '</span>' : '') + '</div>' +
+        '<div class="detail-win-sub mono"><span>' + esc(subLeft) + '</span>' + (resetTxt ? '<span>' + esc(resetTxt) + '</span>' : '') + '</div>' +
         '<div class="meter-track"><div class="meter-fill ' + esc(st) + '" style="width:' + barPct + '%"></div></div>' +
       '</div>';
     };
@@ -3948,7 +3961,7 @@ async function loadMemberDetail(memberId, opts) {
       const st = isSubMode ? 'ok' : (w.quotaStatus || 'ok');
       const barPct = Math.min(100, isSubMode ? (Number(w.sharePct) || 0) : (Number(w.quotaUsedPct) || 0));
       const rightTxt = isPoolMode
-        ? '<strong style="color:var(--ink)">' + (w.quotaUsedPct || 0) + '%</strong> <span style="color:var(--muted)">/ ' + quotaPct + '% · ' + fmtUsd(usedUsd) + '</span>'
+        ? '<strong style="color:var(--ink)">' + (w.poolUsedPct || 0) + '%</strong> <span style="color:var(--muted)">/ ' + quotaPct + '% · ' + fmtUsd(usedUsd) + '</span>'
         : isSubMode
           ? '<strong style="color:var(--ink)">' + fmtPct(w.sharePct || 0, usedUsd) + '</strong> <span style="color:var(--muted)">· ' + fmtUsd(usedUsd) + '</span>'
           : '<strong style="color:var(--ink)">' + fmtPct(w.sharePct || 0, usedUsd) + '</strong> <span style="color:var(--muted)">/ ' + quotaPct + '% · ' + fmtUsd(usedUsd) + '</span>';
@@ -4181,6 +4194,9 @@ function renderMemberRows(d) {
     const qStatus = isLowSample && !isPoolMode && !isSubMode ? 'ok' : rawQStatus;
     const qPct = m.quotaPct ?? 100;
     const qUsed = Number(m.quotaUsedPct) || 0;
+    const pUsed = Number(m.poolUsedPct) || 0;
+    const overDiff = Math.round(Math.max(0, pUsed - qPct) * 10) / 10;
+    const overMultiple = qPct > 0 ? Math.round((pUsed / qPct) * 10) / 10 : 0;
     const barW = memberCount <= 1 && !isPoolMode && !isSubMode
       ? (m.usedUsd > 0 ? 100 : 0)
       : (isPoolMode || isSubMode)
@@ -4190,8 +4206,18 @@ function renderMemberRows(d) {
     const isMe = Boolean(myMemberId && m.id === myMemberId);
     const roleTag = m.role === 'manager' ? '<span class="ntag ntag-gray">' + esc(t('roleManagerShort')) + '</span>' : '';
     const meTag = isMe ? '<span class="ntag ntag-me">' + (lang === 'zh' ? '我' : 'You') + '</span>' : '';
+    const overTagLabel =
+      (isSubMode || isPoolMode) && overMultiple >= 1.5
+        ? (lang === 'zh' ? '超出 ' + overMultiple + '×' : 'Over ' + overMultiple + '×')
+        : t('over');
+    const overTagTip =
+      (isSubMode || isPoolMode) && overDiff > 0
+        ? (lang === 'zh'
+            ? '已消耗总池 ' + pUsed + '%，超出个人限额 ' + qPct + '%（+' + overDiff + '%）'
+            : 'Used ' + pUsed + '% of pool vs ' + qPct + '% limit (+' + overDiff + '%)')
+        : '';
     const statusTag = qStatus === 'over'
-      ? '<span class="ntag ntag-over">' + esc(t('over')) + '</span>'
+      ? '<span class="ntag ntag-over"' + (overTagTip ? ' title="' + esc(overTagTip) + '"' : '') + '>' + esc(overTagLabel) + '</span>'
       : qStatus === 'warn'
         ? '<span class="ntag ntag-warn">' + esc(t('warn')) + '</span>'
         : '';
@@ -4211,27 +4237,42 @@ function renderMemberRows(d) {
     let meterRight = '';
     let meterTip = '';
     if (isSubMode) {
-      meterLeft = '<span class="meter-pct mono ' + esc(qStatus) + '">' + (lang === 'zh' ? '已用 ' : 'Used ') + qUsed + '%</span>';
+      meterLeft = '<span class="meter-pct mono ' + esc(qStatus) + '">' + (lang === 'zh' ? '已用 ' : 'Used ') + pUsed + '%</span>';
       meterRight = '<span class="meter-cap mono">' + (lang === 'zh' ? '限额 ' : 'Limit ') + qPct + '%' + esc(quotaSuffix) + '</span>';
       const su = m.subscriptionUsage || null;
       const tipLines = [];
       if (su?.gemini?.available) {
+        const gPool = Number(su.gemini.memberPoolPct) || 0;
+        const gOver = Math.round(Math.max(0, gPool - qPct) * 10) / 10;
+        const gMult = qPct > 0 ? Math.round((gPool / qPct) * 10) / 10 : 0;
         tipLines.push(
-          (lang === 'zh' ? 'Gemini 周池：占总池 ' : 'Gemini wk: ') +
-            (su.gemini.memberPoolPct || 0) + '% / ' + qPct + '% (' + (lang === 'zh' ? '个人限额 ' : '') + (su.gemini.quotaUsedPct || 0) + '%)',
+          (lang === 'zh' ? 'Gemini 周池：已用总池 ' : 'Gemini wk: ') +
+            gPool + '% / ' + qPct + '%' +
+            (gOver > 0
+              ? (lang === 'zh' ? '（超额 +' + gOver + '%，' + (gMult >= 1.5 ? gMult + ' 倍' : (su.gemini.quotaUsedPct || 0) + '%') + '）' : ' (over +' + gOver + '%)')
+              : ' (' + (lang === 'zh' ? '达个人限额 ' : '') + (su.gemini.quotaUsedPct || 0) + '%)'),
         );
       }
       if (su?.thirdParty?.available) {
+        const tpPool = Number(su.thirdParty.memberPoolPct) || 0;
+        const tpOver = Math.round(Math.max(0, tpPool - qPct) * 10) / 10;
+        const tpMult = qPct > 0 ? Math.round((tpPool / qPct) * 10) / 10 : 0;
         tipLines.push(
-          (lang === 'zh' ? 'Claude 周池：占总池 ' : 'Claude wk: ') +
-            (su.thirdParty.memberPoolPct || 0) + '% / ' + qPct + '% (' + (lang === 'zh' ? '个人限额 ' : '') + (su.thirdParty.quotaUsedPct || 0) + '%)',
+          (lang === 'zh' ? 'Claude 周池：已用总池 ' : 'Claude wk: ') +
+            tpPool + '% / ' + qPct + '%' +
+            (tpOver > 0
+              ? (lang === 'zh' ? '（超额 +' + tpOver + '%，' + (tpMult >= 1.5 ? tpMult + ' 倍' : (su.thirdParty.quotaUsedPct || 0) + '%') + '）' : ' (over +' + tpOver + '%)')
+              : ' (' + (lang === 'zh' ? '达个人限额 ' : '') + (su.thirdParty.quotaUsedPct || 0) + '%)'),
         );
       }
       tipLines.push(lang === 'zh' ? '主号周额度重置后限额自动归零，历史用量保留' : 'Limits auto-reset with weekly quota; usage history is kept');
       meterTip = tipLines.join(' · ');
     } else if (isPoolMode) {
-      meterLeft = '<span class="meter-pct mono ' + esc(qStatus) + '">' + (lang === 'zh' ? '已用 ' : 'Used ') + qUsed + '%</span>';
-      meterRight = '<span class="meter-cap mono">' + (lang === 'zh' ? '份额 ' : '') + qPct + '%' + esc(quotaSuffix) + '</span>';
+      meterLeft = '<span class="meter-pct mono ' + esc(qStatus) + '">' + (lang === 'zh' ? '已用 ' : 'Used ') + pUsed + '%</span>';
+      meterRight = '<span class="meter-cap mono">' + (lang === 'zh' ? '限额 ' : 'Limit ') + qPct + '%' + esc(quotaSuffix) + '</span>';
+      meterTip = overDiff > 0
+        ? (lang === 'zh' ? '已消耗总池 ' + pUsed + '% / 限额 ' + qPct + '%（超额 +' + overDiff + '%）' : 'Used ' + pUsed + '% of pool / ' + qPct + '% limit (+' + overDiff + '%)')
+        : (lang === 'zh' ? '已消耗总池 ' + pUsed + '% / 限额 ' + qPct + '%（达个人限额 ' + qUsed + '%）' : 'Used ' + pUsed + '% of pool / ' + qPct + '% limit (' + qUsed + '%)');
     } else if (memberCount <= 1) {
       meterLeft = '<span class="meter-pct mono" style="color:var(--good)">' + (lang === 'zh' ? '份额 100%' : '100%') + '</span>';
       meterRight = '<span class="meter-cap">' + (lang === 'zh' ? '单成员独享' : 'Solo') + '</span>';

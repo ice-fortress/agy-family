@@ -2025,6 +2025,20 @@ test('dashboard UI renders valid inline script, defined CSS tokens, and no unnec
   assert.doesNotMatch(scriptMatch[1], /autoRefreshTimer\s*=\s*setInterval/, 'auto-refresh must use chained setTimeout rather than overlapping setInterval');
   assert.match(html, /class="settings-modal is-locked"/, 'admin modal must default to locked state with sidebar hidden');
   assert.match(html, /\.settings-modal\.is-locked\s+\.settings-sidebar\s*\{\s*display:\s*none;/, 'locked admin modal must hide the left sidebar');
+  const descFnMatch = scriptMatch[1].match(/function describeIntegrityEvent[\s\S]*?\n\}/);
+  assert.ok(descFnMatch, 'dashboard script must define describeIntegrityEvent');
+  const describeEv = new Function('lang', `${descFnMatch[0]}; return describeIntegrityEvent;`)('zh');
+  const legacyRb = describeEv({
+    kind: 'bucket.rollback',
+    summary: 'lkj 上报数据低于服务端高水位（如 Gemini 4 Hydrogen $3.38 -> $2.57，共 1 桶），已强制锁定原高水位未回退',
+  });
+  assert.doesNotMatch(legacyRb.summary, /高水位|桶/, 'legacy rollback text must be rewritten without jargon');
+  assert.match(legacyRb.summary, /\$3\.38 -> \$2\.57/, 'rewritten rollback text must keep exact values');
+  const legacyOdo = describeEv({
+    kind: 'odometer.shrink',
+    summary: 'lkj 本机对话统计异常回退（DB 数 73 -> 73，历史轮次 19031 -> 19027），疑似清理或删改本地数据库',
+  });
+  assert.doesNotMatch(legacyOdo.summary, /DB\s*数/, 'legacy odometer text must be rewritten without DB jargon');
 });
 
 test('quota sync hardening: stale/partial upsert guard, fresh equal-% confirmation clears stale, 5h & cross-member alerts, ghost-drop detection, anti-tamper dedup, and webhook response verification', async () => {

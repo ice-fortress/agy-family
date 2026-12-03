@@ -2449,7 +2449,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.31 · 点击查看更新方式">v0.6.31</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.32 · 点击查看更新方式">v0.6.32</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2645,7 +2645,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono" id="footerVersion">agy-family v0.6.31 · MIT</span>
+    <span class="mono" id="footerVersion">agy-family v0.6.32 · MIT</span>
   </footer>
 </main>
 
@@ -2679,7 +2679,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.31</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.32</div>
       </div>
     </aside>
 
@@ -3279,12 +3279,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.31');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.32');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.31';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.32';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3301,7 +3301,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.31').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.32').replace(/^v/i, '').trim();
   const upgradeCmd = 'npm i -g agy-family@latest && agy-family hook on && agy-family sync';
   if (lang === 'zh') {
     el.innerHTML =
@@ -3321,7 +3321,7 @@ function renderGuideBody() {
       '<div class="code-block mono">npm i -g agy-family &amp;&amp; agy-family join "agyfam://join?d=..."</div>' +
       '<div style="color:var(--muted);font-size:11.5px;margin-top:6px">在桌面 IDE 或 CLI 对话框随时输入 <code>/family</code>、<code>/family 7d</code>、<code>/family sync</code>、<code>/family audit</code>（0 Token 消耗）。</div></div>' +
       '<div class="guide-card"><strong>隐私承诺与非家庭组号自动免计</strong>' +
-      '<div style="color:var(--body);margin-top:6px;line-height:1.6">仅只读扫描本机对话 SQLite 数值元数据（小时桶 / 模型 / Token 计数），<strong>绝不上传 Prompt、代码、路径或 Google 凭据</strong>；若管理员绑定了家庭组邮箱 <code>SHA-256</code> 指纹，切到个人/工作号期间产生的用量会自动排除免计。</div></div>';
+      '<div style="color:var(--body);margin-top:6px;line-height:1.6">仅只读扫描本机对话的数值统计（按小时汇总 / 模型 / Token 计数），<strong>绝不上传 Prompt、代码、路径或 Google 凭据</strong>；若管理员绑定了家庭组邮箱 <code>SHA-256</code> 指纹，切到个人/工作号期间产生的用量会自动排除免计。</div></div>';
   } else {
     el.innerHTML =
       '<div class="guide-card">' +
@@ -3797,7 +3797,7 @@ function renderActivityChart(d) {
 
 function describeIntegrityEvent(ev) {
   const kind = String(ev?.kind || '');
-  const summary = String(ev?.summary || '');
+  const rawSummary = String(ev?.summary || '');
   const isZh = lang === 'zh';
   const catalog = {
     'bucket.rollback': {
@@ -3805,40 +3805,40 @@ function describeIntegrityEvent(ev) {
       tagEn: 'Usage dropped',
       titleZh: '历史用量变小（已保留原值）',
       titleEn: 'Past usage dropped (original kept)',
-      explainZh: '说明：该成员某一历史时段的本地用量统计比之前变小了（常见于删聊天记录、IDE 撤回重试或长对话压缩）；系统已自动保留原最高数值，不会少算额度。',
-      explainEn: 'Meaning: Reported usage for a past hour dropped below a previously recorded total (deleting chats, IDE undo/compaction, or DB edits). Original total is preserved.',
+      fallbackZh: '某历史时段的本地用量记录比之前变小了，常见于删聊天记录或 IDE 撤回/压缩旧对话。系统已自动保留原数值，不会少算额度。',
+      fallbackEn: 'Reported usage for a past hour dropped below a previously recorded total (deleting chats or IDE undo/compaction). Original total is preserved.',
     },
     'odometer.shrink': {
       tagZh: '本地对话减少',
       tagEn: 'Chat history shrank',
       titleZh: '本地历史对话记录减少',
       titleEn: 'Local chat history shrank',
-      explainZh: '说明：本机累计对话文件或轮次比之前变少了（常见于删除本地会话、清理缓存或 IDE 重写步骤）；已上传到服务端的统计不受影响。',
-      explainEn: 'Meaning: Local conversation files or step totals shrank compared to prior sync (deleting chats, clearing cache, or IDE compaction). Server totals remain intact.',
+      fallbackZh: '本机累计对话记录比之前变少了，常见于删除聊天会话、清理缓存或 IDE 撤回步骤。已上报统计不受影响。',
+      fallbackEn: 'Local conversation files or step totals shrank compared to prior sync. Server totals remain intact.',
     },
     'device.limit': {
       tagZh: '设备数超限',
       tagEn: 'Device limit',
       titleZh: '新设备超出上限（已拦截）',
       titleEn: 'New device blocked (limit reached)',
-      explainZh: '说明：该成员绑定的设备数已达上限，新设备同步已被拒绝（可能因邀请码外泄或频繁换机，可在后台重置邀请码）。',
-      explainEn: 'Meaning: This member hit the per-member device cap and a new device was blocked. Rotate their invite if they legitimately switched machines.',
+      fallbackZh: '该成员绑定的设备数已达上限，新设备同步已被拒绝。如属正常换机，请在后台重置邀请码。',
+      fallbackEn: 'This member hit the per-member device cap and a new device was blocked. Rotate their invite if they switched machines.',
     },
     'quota.unattributed': {
       tagZh: '额度异常消耗',
       tagEn: 'Unattributed drop',
       titleZh: '共享额度骤降（未查到对应上报）',
       titleEn: 'Unattributed quota drop',
-      explainZh: '说明：共享订阅池剩余额度明显下降，但同期未收到任何成员的新增用量记录，可能有成员在未开同步或切错账号的设备上消耗了额度。',
-      explainEn: 'Meaning: Shared weekly quota dropped noticeably while no member uploaded new usage — someone may be using the subscription on an unsynced or mismatched device.',
+      fallbackZh: '共享订阅池剩余额度明显下降，但同期未收到任何成员的新增用量记录，可能有成员在未开同步或切错账号的设备上消耗了额度。',
+      fallbackEn: 'Shared weekly quota dropped noticeably while no member uploaded new usage — someone may be using an unsynced or mismatched device.',
     },
     'ghost.online': {
       tagZh: '在线未上报',
       tagEn: 'Online without usage',
       titleZh: '疑似在线但未上报用量',
       titleEn: 'Active with zero usage reported',
-      explainZh: '说明：该成员近期有在线活动，但未上报对应的新增用量，请确认本机同步功能正常开启。',
-      explainEn: 'Meaning: Member appeared active while uploading zero usage; verify local sync is enabled.',
+      fallbackZh: '该成员近期有在线活动，但未上报对应的新增用量，请确认本机同步功能正常开启。',
+      fallbackEn: 'Member appeared active while uploading zero usage; verify local sync is enabled.',
     },
   };
   const info = catalog[kind] || {
@@ -3846,18 +3846,52 @@ function describeIntegrityEvent(ev) {
     tagEn: kind || 'Risk notice',
     titleZh: '风险异常提示',
     titleEn: 'Risk anomaly detected',
-    explainZh: '',
-    explainEn: '',
+    fallbackZh: rawSummary,
+    fallbackEn: rawSummary,
   };
-  const hasDetailedZh = summary.includes('可能原因：');
-  const explain = isZh
-    ? (hasDetailedZh ? '' : info.explainZh)
-    : info.explainEn;
+
+  let summary = rawSummary;
+  if (isZh) {
+    // Rewrite legacy jargon rows ("高水位" / "桶" / "DB 数") into plain human Chinese directly
+    const legacyRb = rawSummary.match(/^(.+?)\\s+上报数据低于服务端高水位[（(]如\\s+(.+?)\\s+\\$([\\d.]+)\\s*->\\s*\\$([\\d.]+)[，,]\\s*共\\s*(\\d+)\\s*桶[）)]/);
+    const legacyOdo = rawSummary.match(/^(.+?)\\s+本机对话统计异常回退[（(]DB\\s*数\\s*(\\d+)\\s*->\\s*(\\d+)[，,]\\s*历史轮次\\s*(\\d+)\\s*->\\s*(\\d+)[）)]/);
+    const legacyDev = rawSummary.match(/^(.+?)\\s+试图绑定超出上限的新设备[（(]已达\\s*(\\d+)\\s*台上限[）)]/);
+    const legacyUnattr = rawSummary.match(/^共享(.+?)由\\s*([\\d.]+)%\\s*骤降至\\s*([\\d.]+)%[（(]-([\\d.]+)%[）)][，,]但同窗口无任何成员用量上报(.*)$/);
+
+    if (legacyRb) {
+      const [, who, mod, pUsd, nUsd, cntStr] = legacyRb;
+      const cnt = Number(cntStr) || 1;
+      const prevN = Number(pUsd) || 0;
+      const nextN = Number(nUsd) || 0;
+      const mild = cnt === 1 && prevN > 0 && (prevN - nextN) / prevN < 0.35;
+      const cause = mild
+        ? '可能原因：在 IDE 中撤回/压缩了旧对话，或删除了少量历史消息。'
+        : '可能原因：删除了本地聊天记录或清理了对话数据库。';
+      const cntNote = cnt > 1 ? '（共涉及 ' + cnt + ' 个时段）' : '';
+      summary = who + ' 的 ' + mod + ' 历史用量记录变小了（$' + pUsd + ' -> $' + nUsd + '）' + cntNote + '。' + cause + '系统已自动保留原数值，不会少算已用额度。';
+    } else if (legacyOdo) {
+      const [, who, db1, db2, st1, st2] = legacyOdo;
+      summary = Number(db1) > Number(db2)
+        ? who + ' 本机保存的历史对话文件变少了（对话文件 ' + db1 + ' -> ' + db2 + ' 个，累计轮次 ' + st1 + ' -> ' + st2 + '）。可能原因：删除了聊天会话或清理了本地缓存。已上报到服务端的统计不受影响。'
+        : who + ' 本机历史对话累计轮次变少了（对话文件仍为 ' + db2 + ' 个，累计轮次 ' + st1 + ' -> ' + st2 + '）。可能原因：在 IDE 中撤回/重写了对话步骤或触发了上下文压缩。已上报到服务端的统计不受影响。';
+    } else if (legacyDev) {
+      const [, who, maxD] = legacyDev;
+      summary = who + ' 尝试绑定超出上限的新设备（每人最多 ' + maxD + ' 台），系统已拒绝同步。可能原因：邀请码外泄或频繁换机，如属正常换机请在后台重置邀请码。';
+    } else if (legacyUnattr) {
+      const [, poolLbl, pPct, nPct, dPct, tail] = legacyUnattr;
+      summary = '共享' + poolLbl + '从 ' + pPct + '% 骤降至 ' + nPct + '%（减少了 ' + dPct + '%），但同期未收到任何成员的新增用量记录' + (tail || '') + '。可能原因：有成员在未开同步或切错账号的设备上使用了家庭组额度。';
+    } else if (!summary) {
+      summary = info.fallbackZh;
+    }
+  } else {
+    summary = info.fallbackEn;
+  }
+
   return {
     tag: isZh ? info.tagZh : info.tagEn,
     title: isZh ? info.titleZh : info.titleEn,
     summary,
-    explain,
+    explain: '',
   };
 }
 

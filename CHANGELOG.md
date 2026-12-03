@@ -2,6 +2,11 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.32] - 2026-12-03
+
+### Changed
+- **Eliminate legacy jargon from rendered risk cards (`packages/server-core/src/ui.mjs`)**: Directly rewrite existing database audit records containing legacy terms (`高水位` / `桶` / `DB 数`) into single-paragraph plain-language explanations on render so users never see technical jargon even for older records.
+
 ## [0.6.31] - 2026-12-03
 
 ### Changed

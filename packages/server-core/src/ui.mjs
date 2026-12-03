@@ -1451,33 +1451,222 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     color: var(--muted);
     font-weight: 400;
   }
-  .mini-bars {
-    display: flex;
-    align-items: flex-end;
+  .d7-summary {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px;
+  }
+  .d7-stat {
+    background: var(--canvas-soft);
+    border: 1px solid var(--hairline-soft);
+    border-radius: var(--r-sm);
+    padding: 5px 7px;
+    min-width: 0;
+  }
+  .d7-stat-lbl {
+    font-size: 10px;
+    color: var(--muted);
+    line-height: 1.2;
+    margin-bottom: 2px;
+  }
+  .d7-stat-val {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--ink);
+    line-height: 1.25;
+    white-space: nowrap;
+  }
+  .d7-stat-sub {
+    font-size: 9.5px;
+    color: var(--muted);
+    line-height: 1.25;
+    margin-top: 1px;
+    white-space: nowrap;
+  }
+  .d7-chart {
     flex: 1;
-    min-height: 76px;
-    max-height: 120px;
-    padding: 6px 2px 6px;
-    border-bottom: 1px solid var(--hairline-soft);
+    min-height: 116px;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    padding: 2px 0 0;
+    user-select: none;
+  }
+  .d7-plot {
+    position: relative;
+    flex: 1;
+    min-height: 86px;
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 4px;
+    align-items: end;
+    padding: 18px 2px 0;
+  }
+  .d7-avg-layer {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 18px;
+    bottom: 0;
+    pointer-events: none;
+  }
+  .d7-avg-line {
+    position: absolute;
+    left: 0;
+    right: 0;
+    z-index: 1;
+    border-top: 1px dashed var(--hairline-strong);
+  }
+  .d7-avg-lbl {
+    position: absolute;
+    right: 0;
+    z-index: 3;
+    font-size: 9px;
+    line-height: 1.25;
+    color: var(--muted);
+    background: var(--surface-card);
+    border: 1px solid var(--hairline-soft);
+    padding: 0 4px;
+    border-radius: 3px;
   }
   .mini-col {
-    flex: 1;
+    position: relative;
+    z-index: 2;
+    height: 100%;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 4px;
-    height: 100%;
     justify-content: flex-end;
+    cursor: pointer;
+    padding: 0 2px;
+    border-radius: var(--r-xs);
+    outline: none;
   }
-  .mini-bar { width: 100%; max-width: 18px; min-height: 3px; border-radius: 3px 3px 1px 1px; transition: opacity 0.12s ease; }
-  .mini-col:hover .mini-bar { opacity: 0.82; }
-  .mini-lbl { font-size: 10px; color: var(--muted); line-height: 1; }
+  .mini-col.is-cycle-start::before {
+    content: "";
+    position: absolute;
+    left: -2px;
+    top: -12px;
+    bottom: 0;
+    border-left: 1px dashed var(--hairline-strong);
+    pointer-events: none;
+  }
+  .mini-bar {
+    position: relative;
+    width: 100%;
+    max-width: 24px;
+    min-height: 3px;
+    border-radius: 4px 4px 1px 1px;
+    transition: opacity 0.12s ease, transform 0.12s ease, box-shadow 0.12s ease;
+  }
+  .mini-val {
+    position: absolute;
+    bottom: calc(100% + 3px);
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 9.5px;
+    line-height: 1;
+    color: var(--muted);
+    white-space: nowrap;
+    pointer-events: none;
+    transition: color 0.12s ease;
+  }
+  .d7-chart.is-hovering .mini-col:not(.is-active) .mini-bar { opacity: 0.55; }
+  .mini-col.is-active .mini-bar,
+  .mini-col:hover .mini-bar {
+    opacity: 1;
+    box-shadow: 0 0 0 1.5px var(--surface-card), 0 0 0 2.5px var(--primary-soft);
+  }
+  .mini-col.is-active .mini-val,
+  .mini-col:hover .mini-val {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .d7-axis {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 4px;
+    padding: 5px 2px 2px;
+    border-top: 1px solid var(--hairline-soft);
+  }
+  .d7-day {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    cursor: pointer;
+    min-width: 0;
+  }
+  .mini-lbl {
+    font-size: 10px;
+    color: var(--muted);
+    line-height: 1.1;
+    transition: color 0.12s ease;
+  }
+  .d7-day.is-today .mini-lbl,
+  .d7-day.is-active .mini-lbl {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .d7-day-tag {
+    font-size: 8.5px;
+    line-height: 1.15;
+    padding: 0 3px;
+    border-radius: 3px;
+    color: var(--muted);
+    background: var(--canvas-soft);
+    border: 1px solid var(--hairline-soft);
+    white-space: nowrap;
+  }
+  .d7-day-tag.is-today {
+    color: var(--primary);
+    background: var(--primary-soft);
+    border-color: transparent;
+    font-weight: 600;
+  }
+  .d7-readout {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 8px;
+    flex-wrap: wrap;
+    background: var(--canvas-soft);
+    border: 1px solid var(--hairline-soft);
+    border-radius: var(--r-sm);
+    padding: 5px 9px;
+    font-size: 10.5px;
+    line-height: 1.35;
+    color: var(--body);
+  }
+  .d7-readout-left {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--ink);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .d7-readout-badge {
+    font-size: 9.5px;
+    font-weight: 500;
+    padding: 0 4px;
+    border-radius: 3px;
+    background: var(--primary-soft);
+    color: var(--primary);
+  }
+  .d7-readout-badge.is-cycle {
+    background: var(--surface-strong);
+    color: var(--body);
+  }
+  .d7-readout-right {
+    color: var(--muted);
+    margin-left: auto;
+    text-align: right;
+  }
   .dev-list {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    margin-top: auto;
   }
   .dev-item {
     background: var(--canvas-soft);
@@ -2449,7 +2638,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.34 · 点击查看更新方式">v0.6.34</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.35 · 点击查看更新方式">v0.6.35</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2645,7 +2834,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono" id="footerVersion">agy-family v0.6.34 · MIT</span>
+    <span class="mono" id="footerVersion">agy-family v0.6.35 · MIT</span>
   </footer>
 </main>
 
@@ -2679,7 +2868,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.34</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.35</div>
       </div>
     </aside>
 
@@ -3055,6 +3244,7 @@ function hasAdminAuth() {
 }
 let expandedMemberId = null;
 let focusedMemberDetail = null;
+let pinnedD7ByMember = {};
 let latestInviteUri = '';
 let adminMembersCache = [];
 let adminPricingTable = [];
@@ -3279,12 +3469,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.34');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.35');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.34';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.35';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3301,7 +3491,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.34').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.35').replace(/^v/i, '').trim();
   const upgradeCmd = 'npm i -g agy-family@latest && agy-family hook on && agy-family sync';
   if (lang === 'zh') {
     el.innerHTML =
@@ -3996,13 +4186,154 @@ async function loadMemberDetail(memberId, opts) {
       : '';
 
     const mColor = (lastBoardMembers[memberId] && lastBoardMembers[memberId].color) || 'var(--primary)';
-    const maxD = Math.max(0.01, ...(d.daily7d || []).map((x) => x.usd));
-    const bars7d = (d.daily7d || []).map((x) =>
-      '<div class="mini-col" title="' + esc(x.label) + ' · ' + fmtPct(x.sharePct || 0, x.usd) + ' (' + (x.steps || 0) + (lang === 'zh' ? ' 轮 · 参考 ' : ' steps · ref ') + fmtUsd(x.usd) + ')">' +
-        '<div class="mini-bar" style="height:' + (x.usd > 0 ? Math.max(8, Math.round((x.usd / maxD) * 100)) : 4) + '%;background:' + (x.usd > 0 ? esc(mColor) : 'var(--surface-strong)') + '"></div>' +
+    const d7List = Array.isArray(d.daily7d) ? d.daily7d : [];
+    const maxD = Math.max(0.01, ...d7List.map((x) => Number(x.usd) || 0));
+    const total7dUsd = d7List.reduce((acc, x) => acc + (Number(x.usd) || 0), 0);
+    const total7dSteps = d7List.reduce((acc, x) => acc + (Number(x.steps) || 0), 0);
+    const active7dDays = d7List.filter((x) => (Number(x.usd) || 0) > 0 || (Number(x.steps) || 0) > 0).length;
+    const avg7dUsd = d7List.length > 0 ? total7dUsd / d7List.length : 0;
+    const activeAvgUsd = active7dDays > 0 ? total7dUsd / active7dDays : 0;
+    let peakDay = null;
+    for (const x of d7List) {
+      if ((Number(x.usd) || 0) > 0 && (!peakDay || Number(x.usd) > Number(peakDay.usd))) {
+        peakDay = x;
+      }
+    }
+    const fmtCompactUsd = (val) => {
+      const n = Number(val) || 0;
+      if (n <= 0) return '';
+      if (n >= 10) return '$' + Math.round(n);
+      if (n >= 0.1) return '$' + n.toFixed(1);
+      return '$' + n.toFixed(2);
+    };
+    const subObjForD7 = isSubMode && q.subscription ? q.subscription : null;
+    const subLimPool = subObjForD7
+      ? (subObjForD7.limitingPool === 'thirdParty' ? subObjForD7.thirdParty : subObjForD7.gemini)
+      : null;
+    const subCycleStartMs = Number(
+      subLimPool?.cycleStartMs || subObjForD7?.gemini?.cycleStartMs || subObjForD7?.thirdParty?.cycleStartMs || 0,
+    ) || null;
+    const todayIdx = d7List.length - 1;
+    let cycleStartIdx = -1;
+    if (subCycleStartMs && d7List.length > 0) {
+      for (let idx = 0; idx < d7List.length; idx++) {
+        const ds = Number(d7List[idx].dayStartMs) || 0;
+        if (ds > 0 && subCycleStartMs >= ds && subCycleStartMs < ds + 86_400_000) {
+          cycleStartIdx = idx;
+          break;
+        }
+      }
+    }
+    let defaultD7Idx = todayIdx >= 0 ? todayIdx : 0;
+    if (todayIdx >= 0 && (Number(d7List[todayIdx]?.usd) || 0) <= 0) {
+      for (let idx = todayIdx - 1; idx >= 0; idx--) {
+        if ((Number(d7List[idx]?.usd) || 0) > 0) {
+          defaultD7Idx = idx;
+          break;
+        }
+      }
+    }
+    const savedPinned = pinnedD7ByMember[memberId];
+    const activeD7Idx =
+      Number.isInteger(savedPinned) && savedPinned >= 0 && savedPinned < d7List.length
+        ? savedPinned
+        : defaultD7Idx;
+
+    const renderD7ReadoutHtml = (idx) => {
+      const x = d7List[idx];
+      if (!x) return '<span class="d7-readout-right">' + esc(lang === 'zh' ? '暂无 7 天数据' : 'No 7d data') + '</span>';
+      const isTod = idx === todayIdx;
+      const isCyc = idx === cycleStartIdx;
+      const badges =
+        (isTod ? '<span class="d7-readout-badge">' + (lang === 'zh' ? '今' : 'Today') + '</span>' : '') +
+        (isCyc ? '<span class="d7-readout-badge is-cycle">' + (lang === 'zh' ? '本轮起' : 'Cycle') + '</span>' : '');
+      const u = Number(x.usd) || 0;
+      const st = Number(x.steps) || 0;
+      const tk = Number(x.tokens) || 0;
+      const left =
+        '<span class="d7-readout-left mono">' +
+          '<span>' + esc(x.label) + '</span>' +
+          badges +
+          (u > 0 ? '<span>' + fmtUsd(u) + '</span>' : '') +
+        '</span>';
+      const rightParts = [];
+      if (u > 0 || st > 0) {
+        rightParts.push(st + (lang === 'zh' ? ' 轮' : ' steps'));
+        if (tk > 0) rightParts.push(fmtTok(tk));
+        if (total7dUsd > 0) rightParts.push((lang === 'zh' ? '占 7 天 ' : '7d ') + fmtPct(x.sharePct || 0, u));
+      } else {
+        rightParts.push(lang === 'zh' ? '当日无消耗' : 'No usage');
+      }
+      return left + '<span class="d7-readout-right mono">' + esc(rightParts.join(' · ')) + '</span>';
+    };
+
+    const avgLinePct = avg7dUsd > 0 && maxD > 0 ? Math.max(4, Math.min(96, Math.round((avg7dUsd / maxD) * 100))) : 0;
+    const avgLayerHtml = avgLinePct > 0
+      ? '<div class="d7-avg-layer">' +
+          '<div class="d7-avg-line" style="bottom:' + avgLinePct + '%"></div>' +
+          '<span class="d7-avg-lbl mono" style="bottom:calc(' + avgLinePct + '% + 2px)">' + (lang === 'zh' ? '均 ' : 'avg ') + esc(fmtCompactUsd(avg7dUsd)) + '</span>' +
+        '</div>'
+      : '';
+
+    const bars7d = d7List.map((x, idx) => {
+      const u = Number(x.usd) || 0;
+      const barH = u > 0 ? Math.max(7, Math.round((u / maxD) * 100)) : 0;
+      const cls =
+        'mini-col' +
+        (idx === activeD7Idx ? ' is-active' : '') +
+        (idx === cycleStartIdx && idx > 0 ? ' is-cycle-start' : '');
+      const valTag = u > 0 ? '<span class="mini-val mono">' + esc(fmtCompactUsd(u)) + '</span>' : '';
+      return '<div class="' + cls + '" data-d7-idx="' + idx + '" tabindex="0">' +
+        '<div class="mini-bar" style="height:' + (u > 0 ? barH + '%' : '3px') + ';background:' + (u > 0 ? esc(mColor) : 'var(--surface-strong)') + '">' +
+          valTag +
+        '</div>' +
+      '</div>';
+    }).join('');
+
+    const hasSubTags = todayIdx >= 0 || cycleStartIdx >= 0;
+    const axis7d = d7List.map((x, idx) => {
+      const isTod = idx === todayIdx;
+      const isCyc = idx === cycleStartIdx;
+      const cls =
+        'd7-day' +
+        (isTod ? ' is-today' : '') +
+        (idx === activeD7Idx ? ' is-active' : '');
+      let subTag = '';
+      if (isTod && isCyc) {
+        subTag = '<span class="d7-day-tag is-today">' + (lang === 'zh' ? '今·本轮' : 'Now') + '</span>';
+      } else if (isTod) {
+        subTag = '<span class="d7-day-tag is-today">' + (lang === 'zh' ? '今' : 'Now') + '</span>';
+      } else if (isCyc) {
+        subTag = '<span class="d7-day-tag">' + (lang === 'zh' ? '本轮' : 'Cycle') + '</span>';
+      } else if (hasSubTags) {
+        subTag = '<span class="d7-day-tag" style="visibility:hidden">·</span>';
+      }
+      return '<div class="' + cls + '" data-d7-idx="' + idx + '">' +
         '<span class="mini-lbl mono">' + esc(x.label.slice(3)) + '</span>' +
-      '</div>'
-    ).join('');
+        subTag +
+      '</div>';
+    }).join('');
+
+    const d7SummaryHtml =
+      '<div class="d7-summary">' +
+        '<div class="d7-stat">' +
+          '<div class="d7-stat-lbl">' + (lang === 'zh' ? '7 天合计' : '7d total') + '</div>' +
+          '<div class="d7-stat-val mono">' + fmtUsd(total7dUsd) + '</div>' +
+          '<div class="d7-stat-sub mono">' + active7dDays + '/7 ' + (lang === 'zh' ? '天活跃' : 'active') + '</div>' +
+        '</div>' +
+        '<div class="d7-stat">' +
+          '<div class="d7-stat-lbl">' + (lang === 'zh' ? '7 日日均' : 'Daily avg') + '</div>' +
+          '<div class="d7-stat-val mono">' + fmtUsd(avg7dUsd) + '</div>' +
+          '<div class="d7-stat-sub mono">' + (active7dDays > 0 && active7dDays < 7
+            ? (lang === 'zh' ? '活跃均 ' : 'act ') + fmtCompactUsd(activeAvgUsd)
+            : total7dSteps + (lang === 'zh' ? ' 轮' : ' steps')) + '</div>' +
+        '</div>' +
+        '<div class="d7-stat">' +
+          '<div class="d7-stat-lbl">' + (lang === 'zh' ? '单日峰值' : 'Peak day') + '</div>' +
+          '<div class="d7-stat-val mono">' + (peakDay ? fmtUsd(peakDay.usd) : '—') + '</div>' +
+          '<div class="d7-stat-sub mono">' + (peakDay ? esc(peakDay.label) : (lang === 'zh' ? '暂无消耗' : 'No usage')) + '</div>' +
+        '</div>' +
+      '</div>';
 
     const devRows = (d.devices || []).length
       ? '<div class="dev-list">' + d.devices.slice(0, 4).map((dev) => {
@@ -4093,7 +4424,12 @@ async function loadMemberDetail(memberId, opts) {
         '</div>' +
         '<div class="detail-col">' +
           '<div class="detail-col-head"><h4>' + (lang === 'zh' ? '近 7 天走势与设备' : '7-day trend & devices') + '</h4>' + card2Meta + '</div>' +
-          '<div class="mini-bars">' + bars7d + '</div>' +
+          d7SummaryHtml +
+          '<div class="d7-chart" data-d7-member="' + esc(memberId) + '">' +
+            '<div class="d7-plot">' + avgLayerHtml + bars7d + '</div>' +
+            '<div class="d7-axis">' + axis7d + '</div>' +
+          '</div>' +
+          '<div class="d7-readout" id="d7Readout_' + esc(memberId) + '">' + renderD7ReadoutHtml(activeD7Idx) + '</div>' +
           devRows +
         '</div>' +
         '<div class="detail-col">' +
@@ -4102,6 +4438,40 @@ async function loadMemberDetail(memberId, opts) {
           card3Bottom +
         '</div>' +
       '</div>';
+
+    const d7ChartEl = box.querySelector('.d7-chart');
+    const d7ReadoutEl = box.querySelector('.d7-readout');
+    if (d7ChartEl && d7ReadoutEl && d7List.length > 0) {
+      let currentPinned = activeD7Idx;
+      const setD7Highlight = (idx) => {
+        if (!Number.isInteger(idx) || idx < 0 || idx >= d7List.length) return;
+        d7ChartEl.querySelectorAll('[data-d7-idx]').forEach((el) => {
+          el.classList.toggle('is-active', Number(el.getAttribute('data-d7-idx')) === idx);
+        });
+        d7ReadoutEl.innerHTML = renderD7ReadoutHtml(idx);
+      };
+      d7ChartEl.querySelectorAll('[data-d7-idx]').forEach((el) => {
+        const idx = Number(el.getAttribute('data-d7-idx'));
+        el.addEventListener('mouseenter', () => {
+          d7ChartEl.classList.add('is-hovering');
+          setD7Highlight(idx);
+        });
+        el.addEventListener('focus', () => {
+          d7ChartEl.classList.add('is-hovering');
+          setD7Highlight(idx);
+        });
+        el.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          currentPinned = idx;
+          pinnedD7ByMember[memberId] = idx;
+          setD7Highlight(idx);
+        });
+      });
+      d7ChartEl.addEventListener('mouseleave', () => {
+        d7ChartEl.classList.remove('is-hovering');
+        setD7Highlight(currentPinned);
+      });
+    }
 
     focusedMemberDetail = d;
     if (lastBoardData) {

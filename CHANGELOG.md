@@ -2,6 +2,11 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.35] - 2026-12-03
+
+### Improved
+- **Rich interactive 7-day trend chart in member detail drawer (`packages/server-core/src/stats.mjs`, `packages/server-core/src/ui.mjs`)**: Added per-day `tokens` to `daily7d` and upgraded the middle "7-day trend & devices" card with a 3-tile compact KPI summary (7d total & active days, daily avg & active-day avg, peak day), bar-top value labels, a pixel-aligned 7-day average dashed reference line, Today and weekly cycle-start (`本轮`) markers, and a zero-latency hover/click readout strip that preserves clicked selection across silent refreshes while filling the card vertically.
+
 ## [0.6.34] - 2026-12-03
 
 ### Fixed & Improved

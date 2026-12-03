@@ -202,6 +202,7 @@ test('end-to-end family board lifecycle: admin CRUD, idempotent multi-device syn
   assert.equal(detail.name, 'Alice');
   assert.equal(detail.periodUsd, 6);
   assert.equal(detail.daily7d.length, 7);
+  assert.ok(detail.daily7d.some((d) => Number(d.tokens) > 0), 'daily7d slots should include per-day token totals');
   assert.equal(detail.hourly.length, 24);
   assert.equal(detail.caps.capReason, 'daily');
 
@@ -2039,6 +2040,10 @@ test('dashboard UI renders valid inline script, defined CSS tokens, and no unnec
     summary: 'lkj 本机对话统计异常回退（DB 数 73 -> 73，历史轮次 19031 -> 19027），疑似清理或删改本地数据库',
   });
   assert.doesNotMatch(legacyOdo.summary, /DB\s*数/, 'legacy odometer text must be rewritten without DB jargon');
+  assert.match(html, /\.d7-summary\s*\{/, 'member detail 7d trend should include compact summary KPI strip');
+  assert.match(html, /\.d7-avg-line\s*\{/, 'member detail 7d trend should include average reference line');
+  assert.match(html, /\.d7-readout\s*\{/, 'member detail 7d trend should include interactive day readout bar');
+  assert.match(scriptMatch[1], /pinnedD7ByMember/, 'member detail 7d trend should preserve clicked day selection across refreshes');
 });
 
 test('quota sync hardening: stale/partial upsert guard, fresh equal-% confirmation clears stale, 5h & cross-member alerts, ghost-drop detection, anti-tamper dedup, and webhook response verification', async () => {

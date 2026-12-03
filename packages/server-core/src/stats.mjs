@@ -2249,7 +2249,7 @@ export async function buildMemberDetailPayload(
     const dayUtc = sevenDaysStart + (6 - i) * DAY_MS;
     const localD = new Date(dayUtc + offsetMs);
     const label = `${String(localD.getUTCMonth() + 1).padStart(2, '0')}-${String(localD.getUTCDate()).padStart(2, '0')}`;
-    dailyMap.set(dayUtc, { dayStartMs: dayUtc, label, usd: 0, steps: 0 });
+    dailyMap.set(dayUtc, { dayStartMs: dayUtc, label, usd: 0, tokens: 0, steps: 0 });
   }
 
   const models = new Map();
@@ -2298,6 +2298,7 @@ export async function buildMemberDetailPayload(
       if (dailyMap.has(dayKey)) {
         const dSlot = dailyMap.get(dayKey);
         dSlot.usd = roundUsd(dSlot.usd + usd);
+        dSlot.tokens += tok;
         dSlot.steps += steps;
       }
     }

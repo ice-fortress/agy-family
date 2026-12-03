@@ -2,6 +2,11 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.29] - 2026-12-02
+
+### Changed
+- **15s minimum sync interval floor (`packages/core/src/sync-interval-policy.mjs`, `packages/server-core/src/stats.mjs`, `packages/server-core/src/ui.mjs`)**: Raised `MIN_SYNC_INTERVAL_SECONDS` from `5` to `15` to match the Cloud Code quota refresh floor and protect Cloudflare D1 free-tier write quotas; `loadSettings` now also auto-clamps any legacy `< 15s` value stored in the database to `15s`.
+
 ## [0.6.28] - 2026-12-02
 
 ### Fixed

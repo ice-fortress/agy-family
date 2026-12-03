@@ -14,12 +14,13 @@ import {
   resolveSyncIntervalSeconds,
 } from '../packages/core/src/index.mjs';
 
-test('sync interval clamps to 5–3600 and ignores a local schedule until the board has been saved', () => {
+test('sync interval clamps to 15–3600 and ignores a local schedule until the board has been saved', () => {
   assert.equal(DEFAULT_SYNC_INTERVAL_SECONDS, 180);
   assert.equal(clampSyncIntervalSeconds(undefined), 180);
   assert.equal(clampSyncIntervalSeconds(0), 180);
-  assert.equal(clampSyncIntervalSeconds(3), 5);
-  assert.equal(clampSyncIntervalSeconds(5), 5);
+  assert.equal(clampSyncIntervalSeconds(3), 15);
+  assert.equal(clampSyncIntervalSeconds(5), 15);
+  assert.equal(clampSyncIntervalSeconds(15), 15);
   assert.equal(clampSyncIntervalSeconds(45), 45);
   assert.equal(clampSyncIntervalSeconds(180.4), 180);
   assert.equal(clampSyncIntervalSeconds(9999), 3600);
@@ -83,7 +84,15 @@ test('admin can set one sync interval and members receive it on POST /api/sync',
       body: { syncIntervalSeconds: 3 },
     })
   ).json();
-  assert.equal(low.settings.syncIntervalSeconds, 5);
+  assert.equal(low.settings.syncIntervalSeconds, 15);
+
+  // Legacy DB value below 15s (e.g. previously saved 5s) auto-clamps to 15s when read
+  await db.run(
+    "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('syncIntervalSeconds', '5', ?)",
+    [Date.now()],
+  );
+  const legacyOverview = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  assert.equal(legacyOverview.settings.syncIntervalSeconds, 15);
 
   const high = await (
     await req('/api/admin/settings', {

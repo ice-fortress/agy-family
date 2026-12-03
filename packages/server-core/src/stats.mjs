@@ -14,6 +14,7 @@ import {
   PRICING_TTL_MS,
 } from '../../core/src/pricing.mjs';
 import { normalizeModelName } from '../../core/src/protobuf.mjs';
+import { clampSyncIntervalSeconds } from '../../core/src/sync-interval-policy.mjs';
 import { DEFAULT_SETTINGS, MAX_FAMILY_MEMBERS } from './schema.mjs';
 import { sendDedupedAlert } from './webhooks.mjs';
 
@@ -1209,6 +1210,7 @@ export async function loadSettings(db, envDefaults = {}) {
       merged[row.key] = row.value;
     }
   }
+  merged.syncIntervalSeconds = clampSyncIntervalSeconds(merged.syncIntervalSeconds);
   return merged;
 }
 

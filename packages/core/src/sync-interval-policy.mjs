@@ -2,7 +2,7 @@
 // No node:* imports: Cloudflare Workers bundle this file.
 
 export const DEFAULT_SYNC_INTERVAL_SECONDS = 180;
-export const MIN_SYNC_INTERVAL_SECONDS = 5;
+export const MIN_SYNC_INTERVAL_SECONDS = 15;
 export const MAX_SYNC_INTERVAL_SECONDS = 3600;
 
 export function clampSyncIntervalSeconds(value, fallback = DEFAULT_SYNC_INTERVAL_SECONDS) {

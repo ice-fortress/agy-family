@@ -2407,7 +2407,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.28 · 点击查看更新方式">v0.6.28</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.29 · 点击查看更新方式">v0.6.29</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2603,7 +2603,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono" id="footerVersion">agy-family v0.6.28 · MIT</span>
+    <span class="mono" id="footerVersion">agy-family v0.6.29 · MIT</span>
   </footer>
 </main>
 
@@ -2637,7 +2637,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.28</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.29</div>
       </div>
     </aside>
 
@@ -2743,11 +2743,11 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
           <div class="row-2">
             <div class="field">
               <label data-i18n="syncIntervalLbl">组员同步间隔（秒）</label>
-              <input id="setSyncInterval" class="mono" type="number" min="5" max="3600" step="1" />
+              <input id="setSyncInterval" class="mono" type="number" min="15" max="3600" step="1" />
             </div>
             <div class="field">
               <label data-i18n="syncIntervalHintLbl">同步说明</label>
-              <div id="syncIntervalHint" style="font-size:12px;color:var(--body);line-height:1.45;min-height:34px;display:flex;align-items:center" data-i18n="syncIntervalHint">Stop hook 与 sync --watch 共用。用量和订阅额度同一次上传。还没同步到这个值时用 180 秒。</div>
+              <div id="syncIntervalHint" style="font-size:12px;color:var(--body);line-height:1.45;min-height:34px;display:flex;align-items:center" data-i18n="syncIntervalHint">Stop hook 与 sync --watch 共用（最低 15 秒）。用量和订阅额度同一次上传，未同步前默认 180 秒。</div>
             </div>
           </div>
           <div class="field">
@@ -2931,7 +2931,7 @@ const I18N = {
     warnPct: '份额预警比例 (%)', offlineHrs: '离线判定 (h)',
     syncIntervalLbl: '组员同步间隔（秒）',
     syncIntervalHintLbl: '同步说明',
-    syncIntervalHint: 'Stop hook 与 sync --watch 共用。用量和订阅额度同一次上传。还没同步到这个值时用 180 秒。',
+    syncIntervalHint: 'Stop hook 与 sync --watch 共用（最低 15 秒）。用量和订阅额度同一次上传，未同步前默认 180 秒。',
     tzLbl: '统计时区',
     viewKeyLbl: '家庭组查看密码（留空则公开，新邀请码自动携带）',
     notifySubhead: '群通知（Webhook）', webhookTypeLbl: '平台',
@@ -2974,7 +2974,7 @@ const I18N = {
     warnPct: 'Share warn %', offlineHrs: 'Offline hours',
     syncIntervalLbl: 'Member sync interval (seconds)',
     syncIntervalHintLbl: 'Sync interval',
-    syncIntervalHint: 'The Stop hook and sync --watch share this. Usage and subscription quota upload together. 180s until a member has synced.',
+    syncIntervalHint: 'Shared by Stop hook and sync --watch (min 15s). Usage and quota upload together; 180s until synced.',
     tzLbl: 'Timezone',
     viewKeyLbl: 'Family group view key (optional; auto-carried in new invites)',
     notifySubhead: 'Group notifications (Webhook)', webhookTypeLbl: 'Platform',
@@ -3237,12 +3237,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.28');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.29');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.28';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.29';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3259,7 +3259,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.28').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.29').replace(/^v/i, '').trim();
   const upgradeCmd = 'npm i -g agy-family@latest && agy-family hook on && agy-family sync';
   if (lang === 'zh') {
     el.innerHTML =

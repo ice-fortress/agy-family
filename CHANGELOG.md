@@ -2,6 +2,11 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.31] - 2026-12-03
+
+### Changed
+- **Plain-language risk & audit explanations (`packages/server-core/src/index.mjs`, `packages/server-core/src/ui.mjs`)**: Rewrote all risk/integrity alerts (`bucket.rollback`, `odometer.shrink`, `device.limit`, `quota.unattributed`) to clearly state the exact affected hour/model/delta, likely cause (e.g. IDE undo/compaction vs local chat deletion vs unsynced device), and what protection the server applied; added a unified `describeIntegrityEvent` renderer in both member details and the Admin Audit tab so existing legacy rows also display clear human-readable explanations.
+
 ## [0.6.30] - 2026-12-02
 
 ### Changed & Hardened

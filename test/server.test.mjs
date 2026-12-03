@@ -2464,6 +2464,9 @@ test('quota sync hardening: stale/partial upsert guard, fresh equal-% confirmati
   const aliceShrinks = ovTamper.integrityEvents.filter((e) => e.member_id === alice.member.id && e.kind === 'odometer.shrink');
   assert.equal(aliceRollbacks.length, 1, 'repeated rollback within 30m should be deduplicated in integrity_events');
   assert.equal(aliceShrinks.length, 1, 'normal odometer growth after a wipe must not flood odometer.shrink');
+  assert.match(aliceRollbacks[0].summary, /时段的.*用量记录变小了/, 'rollback summary should explain hour & model in plain language');
+  assert.match(aliceRollbacks[0].summary, /可能原因：/, 'rollback summary should state likely cause');
+  assert.match(aliceShrinks[0].summary, /可能原因：/, 'odometer shrink summary should state likely cause');
 
   // 2g. Device limit counts member_devices (even with zero buckets & zero odometer) and sends webhook alert
   const carol = await (

@@ -1561,6 +1561,10 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     background: var(--danger-bg);
     border: 1px solid color-mix(in srgb, var(--danger) 28%, var(--hairline));
   }
+  .detail-audit-box.is-warn {
+    background: var(--warn-bg);
+    border-color: color-mix(in srgb, var(--warn) 32%, var(--hairline));
+  }
   .detail-audit-head {
     display: flex;
     align-items: center;
@@ -1570,6 +1574,9 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     font-size: 11px;
     font-weight: 600;
     color: var(--danger);
+  }
+  .detail-audit-box.is-warn .detail-audit-head {
+    color: var(--warn);
   }
   .detail-audit-head span:first-child {
     display: inline-flex;
@@ -1586,9 +1593,21 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   .detail-audit-body {
     margin-top: 4px;
     font-size: 11px;
-    line-height: 1.48;
+    line-height: 1.5;
     color: var(--ink);
     word-break: break-word;
+  }
+  .detail-audit-explain {
+    margin-top: 5px;
+    padding-top: 5px;
+    border-top: 1px dashed color-mix(in srgb, var(--danger) 22%, var(--hairline));
+    font-size: 10.5px;
+    line-height: 1.5;
+    color: var(--body);
+    word-break: break-word;
+  }
+  .detail-audit-box.is-warn .detail-audit-explain {
+    border-top-color: color-mix(in srgb, var(--warn) 26%, var(--hairline));
   }
   .detail-foot-meta {
     margin-top: auto;
@@ -2430,7 +2449,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.30 · 点击查看更新方式">v0.6.30</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.31 · 点击查看更新方式">v0.6.31</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2626,7 +2645,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono" id="footerVersion">agy-family v0.6.30 · MIT</span>
+    <span class="mono" id="footerVersion">agy-family v0.6.31 · MIT</span>
   </footer>
 </main>
 
@@ -2660,7 +2679,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.30</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.31</div>
       </div>
     </aside>
 
@@ -3260,12 +3279,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.30');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.31');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.30';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.31';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3282,7 +3301,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.30').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.31').replace(/^v/i, '').trim();
   const upgradeCmd = 'npm i -g agy-family@latest && agy-family hook on && agy-family sync';
   if (lang === 'zh') {
     el.innerHTML =
@@ -3776,6 +3795,72 @@ function renderActivityChart(d) {
   svg.onmouseleave = () => tip.classList.remove('show');
 }
 
+function describeIntegrityEvent(ev) {
+  const kind = String(ev?.kind || '');
+  const summary = String(ev?.summary || '');
+  const isZh = lang === 'zh';
+  const catalog = {
+    'bucket.rollback': {
+      tagZh: '历史用量变小',
+      tagEn: 'Usage dropped',
+      titleZh: '历史用量变小（已保留原值）',
+      titleEn: 'Past usage dropped (original kept)',
+      explainZh: '说明：该成员某一历史时段的本地用量统计比之前变小了（常见于删聊天记录、IDE 撤回重试或长对话压缩）；系统已自动保留原最高数值，不会少算额度。',
+      explainEn: 'Meaning: Reported usage for a past hour dropped below a previously recorded total (deleting chats, IDE undo/compaction, or DB edits). Original total is preserved.',
+    },
+    'odometer.shrink': {
+      tagZh: '本地对话减少',
+      tagEn: 'Chat history shrank',
+      titleZh: '本地历史对话记录减少',
+      titleEn: 'Local chat history shrank',
+      explainZh: '说明：本机累计对话文件或轮次比之前变少了（常见于删除本地会话、清理缓存或 IDE 重写步骤）；已上传到服务端的统计不受影响。',
+      explainEn: 'Meaning: Local conversation files or step totals shrank compared to prior sync (deleting chats, clearing cache, or IDE compaction). Server totals remain intact.',
+    },
+    'device.limit': {
+      tagZh: '设备数超限',
+      tagEn: 'Device limit',
+      titleZh: '新设备超出上限（已拦截）',
+      titleEn: 'New device blocked (limit reached)',
+      explainZh: '说明：该成员绑定的设备数已达上限，新设备同步已被拒绝（可能因邀请码外泄或频繁换机，可在后台重置邀请码）。',
+      explainEn: 'Meaning: This member hit the per-member device cap and a new device was blocked. Rotate their invite if they legitimately switched machines.',
+    },
+    'quota.unattributed': {
+      tagZh: '额度异常消耗',
+      tagEn: 'Unattributed drop',
+      titleZh: '共享额度骤降（未查到对应上报）',
+      titleEn: 'Unattributed quota drop',
+      explainZh: '说明：共享订阅池剩余额度明显下降，但同期未收到任何成员的新增用量记录，可能有成员在未开同步或切错账号的设备上消耗了额度。',
+      explainEn: 'Meaning: Shared weekly quota dropped noticeably while no member uploaded new usage — someone may be using the subscription on an unsynced or mismatched device.',
+    },
+    'ghost.online': {
+      tagZh: '在线未上报',
+      tagEn: 'Online without usage',
+      titleZh: '疑似在线但未上报用量',
+      titleEn: 'Active with zero usage reported',
+      explainZh: '说明：该成员近期有在线活动，但未上报对应的新增用量，请确认本机同步功能正常开启。',
+      explainEn: 'Meaning: Member appeared active while uploading zero usage; verify local sync is enabled.',
+    },
+  };
+  const info = catalog[kind] || {
+    tagZh: kind || '风险提示',
+    tagEn: kind || 'Risk notice',
+    titleZh: '风险异常提示',
+    titleEn: 'Risk anomaly detected',
+    explainZh: '',
+    explainEn: '',
+  };
+  const hasDetailedZh = summary.includes('可能原因：');
+  const explain = isZh
+    ? (hasDetailedZh ? '' : info.explainZh)
+    : info.explainEn;
+  return {
+    tag: isZh ? info.tagZh : info.tagEn,
+    title: isZh ? info.titleZh : info.titleEn,
+    summary,
+    explain,
+  };
+}
+
 async function loadMemberDetail(memberId, opts) {
   const silent = Boolean(opts && opts.silent);
   const box = document.getElementById('detail-cell-' + memberId);
@@ -3932,10 +4017,12 @@ async function loadMemberDetail(memberId, opts) {
 
     const auditEv = (d.recentIntegrityEvents || [])[0] || null;
     const shieldSvg = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 1.8L13.2 4V7.8C13.2 11 10.9 13.4 8 14.3C5.1 13.4 2.8 11 2.8 7.8V4L8 1.8Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 5.4V8.5M8 10.8H8.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
-    const card3Bottom = auditEv
-      ? '<div class="detail-audit-box">' +
-          '<div class="detail-audit-head"><span>' + shieldSvg + esc(lang === 'zh' ? '高水位审计保护' : 'Integrity guardrail') + '</span><span class="detail-audit-time mono">' + esc(fmtAgo(auditEv.detected_at)) + '</span></div>' +
-          '<div class="detail-audit-body">' + esc(auditEv.summary) + '</div>' +
+    const auditDesc = auditEv ? describeIntegrityEvent(auditEv) : null;
+    const card3Bottom = auditEv && auditDesc
+      ? '<div class="detail-audit-box' + (auditEv.severity === 'high' ? '' : ' is-warn') + '">' +
+          '<div class="detail-audit-head"><span>' + shieldSvg + esc(auditDesc.title) + '</span><span class="detail-audit-time mono">' + esc(fmtAgo(auditEv.detected_at)) + '</span></div>' +
+          '<div class="detail-audit-body">' + esc(auditDesc.summary) + '</div>' +
+          (auditDesc.explain ? '<div class="detail-audit-explain">' + esc(auditDesc.explain) + '</div>' : '') +
         '</div>'
       : '<div class="detail-foot-meta mono"><span>' + esc(lang === 'zh' ? '本窗口累计' : 'Window total') + '</span><span>' + (d.periodSteps || 0) + (lang === 'zh' ? ' 轮 · ' : ' steps · ') + fmtTok(d.periodTokens || 0) + '</span></div>';
 
@@ -4075,7 +4162,7 @@ function renderMemberRows(d) {
         ? '<span class="ntag ntag-warn">' + esc(t('warn')) + '</span>'
         : '';
     const integrityTag = m.integrityFlags7d > 0
-      ? '<span class="ntag ntag-over" title="' + esc(lang === 'zh' ? '检测到回退异常，服务端已锁定高水位' : 'Rollback blocked by high-water lock') + '">' + (lang === 'zh' ? '审计 ' : 'Audit ') + m.integrityFlags7d + '</span>'
+      ? '<span class="ntag ntag-over" title="' + esc(lang === 'zh' ? '近 7 天检测到 ' + m.integrityFlags7d + ' 条异常风险记录，点击该行展开查看具体说明' : m.integrityFlags7d + ' risk event(s) detected in the past 7 days — click row for details') + '">' + (lang === 'zh' ? '风险 ' : 'Risk ') + m.integrityFlags7d + '</span>'
       : '';
     const acctTag = m.accountStatus === 'verified'
       ? '<span class="ntag ntag-good" title="' + esc(lang === 'zh' ? 'SHA-256 指纹已核验为家庭组绑定邮箱' : 'Verified Google Family email SHA-256') + '">' + esc(t('acctVerified')) + '</span>'
@@ -4991,32 +5078,16 @@ async function loadAdmin() {
   // Integrity events
   const intEvents = data.integrityEvents || [];
   const intEl = document.getElementById('adminIntegrityList');
-  const intKindLabel = (k) => {
-    const map = lang === 'zh'
-      ? {
-          'odometer.shrink': '本地库回退',
-          'bucket.rollback': '数据回退',
-          'ghost.online': '幽灵在线',
-          'device.limit': '设备超限',
-          'quota.unattributed': '未归因消耗',
-        }
-      : {
-          'odometer.shrink': 'DB shrink',
-          'bucket.rollback': 'Rollback',
-          'ghost.online': 'Ghost online',
-          'device.limit': 'Device limit',
-          'quota.unattributed': 'Unattributed drop',
-        };
-    return map[k] || k;
-  };
   if (!intEvents.length) {
-    intEl.innerHTML = '<div style="font-size:12px;color:var(--good)">' + (lang === 'zh' ? '暂无异常记录，服务端高水位单调锁运行中。' : 'No integrity anomalies detected. High-water lock active.') + '</div>';
+    intEl.innerHTML = '<div style="font-size:12px;color:var(--good)">' + (lang === 'zh' ? '暂无风险异常记录，用量防篡改保护运行正常。' : 'No risk anomalies detected. Usage tamper protection is active.') + '</div>';
   } else {
-    intEl.innerHTML = intEvents.slice(0, 15).map((ev) =>
-      '<div class="log-row"><div><span class="ntag ' + (ev.severity === 'high' ? 'ntag-over' : 'ntag-warn') + '" title="' + esc(ev.kind) + '">' + esc(intKindLabel(ev.kind)) + '</span> ' + esc(ev.summary) +
-      '<div style="font-size:11px;color:var(--muted);margin-top:3px" class="mono">' + esc(new Date(ev.detected_at).toLocaleString()) + '</div></div>' +
-      '<button class="btn btn-sm btn-danger" style="width:27px;padding:0" data-del-int="' + esc(ev.id) + '" aria-label="Delete">✕</button></div>'
-    ).join('');
+    intEl.innerHTML = intEvents.slice(0, 15).map((ev) => {
+      const desc = describeIntegrityEvent(ev);
+      return '<div class="log-row"><div style="min-width:0;flex:1"><span class="ntag ' + (ev.severity === 'high' ? 'ntag-over' : 'ntag-warn') + '" title="' + esc(ev.kind) + '">' + esc(desc.tag) + '</span> ' + esc(desc.summary) +
+        (desc.explain ? '<div style="font-size:11px;color:var(--body);margin-top:3px;line-height:1.45">' + esc(desc.explain) + '</div>' : '') +
+        '<div style="font-size:11px;color:var(--muted);margin-top:3px" class="mono">' + esc(new Date(ev.detected_at).toLocaleString()) + '</div></div>' +
+        '<button class="btn btn-sm btn-danger" style="width:27px;padding:0;flex-shrink:0" data-del-int="' + esc(ev.id) + '" aria-label="Delete">✕</button></div>';
+    }).join('');
   }
 
   // Alert log

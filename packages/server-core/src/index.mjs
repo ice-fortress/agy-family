@@ -28,7 +28,7 @@ import {
 import { FAVICON_SVG, renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.6.30';
+export const SERVER_VERSION = '0.6.31';
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
 const MAX_STEPS_PER_BUCKET = 50_000;
@@ -278,6 +278,14 @@ function fmtShortCountdownZh(resetAt, now) {
   return h > 0 ? (m > 0 ? `约 ${h}h ${m}m 后重置` : `约 ${h}h 后重置`) : `约 ${m}m 后重置`;
 }
 
+function fmtBoardHourZh(hourMs, timezoneOffsetMin = 480) {
+  const local = new Date(Number(hourMs) + (Number(timezoneOffsetMin) || 0) * 60_000);
+  const mo = local.getUTCMonth() + 1;
+  const d = local.getUTCDate();
+  const h = String(local.getUTCHours()).padStart(2, '0');
+  return `${mo}/${d} ${h}:00`;
+}
+
 async function maybeAlertLowMasterQuota({ db, masterQuota, settings, now, fetchFn }) {
   if (!masterQuota?.configured || !settings?.webhookUrl) return;
   const tierTag = masterQuota.planTier ? ` (${masterQuota.planTier})` : '';
@@ -413,7 +421,7 @@ async function maybeDetectUnattributedQuotaDrop({ db, prevMasterQuota, nextMaste
       `SELECT id FROM integrity_events WHERE member_id = '__family__' AND device_id = ? AND kind = 'quota.unattributed' AND detected_at >= ? LIMIT 1`,
       [poolDeviceId, now - 60 * 60_000],
     );
-    const summary = `共享${dp.labelZh}由 ${dp.prevPct}% 骤降至 ${dp.nextPct}%（-${dp.dropPct}%），但同窗口无任何成员用量上报${suspectNote}`;
+    const summary = `共享${dp.labelZh}在无新增上报的情况下从 ${dp.prevPct}% 骤降至 ${dp.nextPct}%（减少了 ${dp.dropPct}%），但同期未收到任何成员的新增用量记录${suspectNote}。可能原因：有成员在未安装同步端、关闭自动同步或切错账号的设备上使用了家庭组额度。`;
     if (!recentEv) {
       await db.run(
         'INSERT INTO integrity_events (id, member_id, member_name, device_id, kind, severity, summary, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
@@ -1168,7 +1176,7 @@ export function createApp({
                 deviceId,
                 'device.limit',
                 'high',
-                `${member.name} 试图绑定超出上限的新设备（已达 ${MAX_DEVICES_PER_MEMBER} 台上限），已拒绝同步`,
+                `${member.name} 尝试从第 ${knownDevices.size + 1} 台新设备同步数据，已超出每人最多 ${MAX_DEVICES_PER_MEMBER} 台的限制并被拦截。可能原因：邀请码被分享给他人或多次重装换机；如属正常换机请在后台重置邀请码。`,
                 now,
               ],
             );
@@ -1179,7 +1187,7 @@ export function createApp({
             alertKey: `device:limit:${member.id}:${devDayKey}`,
             kind: 'integrity.device_limit',
             title: `[${settings.boardTitle}] 成员设备数超出上限（已拦截）`,
-            message: `${member.name} 试图绑定的新设备已超出每人 ${MAX_DEVICES_PER_MEMBER} 台上限，服务端已拒绝该设备同步。`,
+            message: `${member.name} 尝试从第 ${knownDevices.size + 1} 台新设备同步（每人上限 ${MAX_DEVICES_PER_MEMBER} 台），系统已拒绝同步。可能原因：邀请码外泄或频繁换机，如属正常换机可在后台重置邀请码。`,
             settings,
             payload: { memberName: member.name, deviceId, maxDevices: MAX_DEVICES_PER_MEMBER },
             now,
@@ -1275,6 +1283,7 @@ export function createApp({
                   fallback: true,
                 });
                 rollbackFindings.push({
+                  hourMs: nb.normalizedHour,
                   model: nb.model,
                   prevSteps: Number(ex.steps || 0),
                   nextSteps: nb.steps,
@@ -1329,7 +1338,10 @@ export function createApp({
             const belowMax = (dbDrop >= 1 && stepDrop >= 5) || tokenDrop >= 100_000;
             const droppedAgain = (freshDbDrop >= 1 && freshStepDrop >= 5) || freshTokenDrop >= 100_000;
             if (belowMax && droppedAgain) {
-              odometerShrinkSummary = `${member.name} 本机对话统计异常回退（DB 数 ${prevLastDb} -> ${dbFiles}，历史轮次 ${prevLastSteps} -> ${allTimeSteps}），疑似清理或删改本地数据库`;
+              odometerShrinkSummary =
+                freshDbDrop >= 1
+                  ? `${member.name} 本机保存的历史对话文件变少了（对话文件 ${prevLastDb} -> ${dbFiles} 个，累计轮次 ${prevLastSteps} -> ${allTimeSteps}）。可能原因：手动删除了聊天会话、清理了本地缓存或重装客户端。已上报到服务端的历史统计不受影响。`
+                  : `${member.name} 本机历史对话累计记录变少了（对话文件仍为 ${dbFiles} 个，累计轮次 ${prevLastSteps} -> ${allTimeSteps}）。可能原因：在 IDE 中撤回/重写了对话步骤、触发了上下文压缩，或删改了旧对话内容。已上报到服务端的历史统计不受影响。`;
             }
           }
 
@@ -1352,17 +1364,28 @@ export function createApp({
 
         // Log integrity events (stored server-side, never overwritable by client)
         const integrityBlockedCount = rollbackFindings.length;
+        let rollbackSummaryText = '';
         if (rollbackFindings.length > 0) {
+          const sample = rollbackFindings[0];
+          const hourLabel = fmtBoardHourZh(sample.hourMs, settings.timezoneOffsetMin);
+          const moreNote = rollbackFindings.length > 1 ? `，共涉及 ${rollbackFindings.length} 个时段` : '';
+          const isMildSingleDrop =
+            rollbackFindings.length === 1 &&
+            sample.prevUsd > 0 &&
+            (sample.prevUsd - sample.nextUsd) / sample.prevUsd < 0.35 &&
+            sample.nextSteps > 0;
+          const causeNote = isMildSingleDrop
+            ? '可能原因：在 IDE 中撤回/压缩了旧对话，或删除了少量历史消息。'
+            : '可能原因：删除了本地聊天记录或清理了对话数据库。';
+          rollbackSummaryText = `${member.name} 在 ${hourLabel} 时段的 ${sample.model} 用量记录变小了（从 $${sample.prevUsd.toFixed(2)} / ${sample.prevSteps} 轮 变为 $${sample.nextUsd.toFixed(2)} / ${sample.nextSteps} 轮${moreNote}）。${causeNote}系统已自动保留原数值，不会少算已用额度。`;
           const recentRollback = await db.get(
             `SELECT id FROM integrity_events WHERE member_id = ? AND device_id = ? AND kind = 'bucket.rollback' AND detected_at >= ? LIMIT 1`,
             [member.id, deviceId, now - 30 * 60_000],
           );
           if (!recentRollback) {
-            const sample = rollbackFindings[0];
-            const summary = `${member.name} 上报数据低于服务端高水位（如 ${sample.model} $${sample.prevUsd.toFixed(2)} -> $${sample.nextUsd.toFixed(2)}，共 ${rollbackFindings.length} 桶），已强制锁定原高水位未回退`;
             writeStmts.push({
               sql: 'INSERT INTO integrity_events (id, member_id, member_name, device_id, kind, severity, summary, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-              params: [randomId('int'), member.id, member.name, deviceId, 'bucket.rollback', 'high', summary.slice(0, 400), now],
+              params: [randomId('int'), member.id, member.name, deviceId, 'bucket.rollback', 'high', rollbackSummaryText.slice(0, 400), now],
             });
           }
         }
@@ -1459,13 +1482,12 @@ export function createApp({
 
         // Fire deduped integrity webhook alerts
         if (rollbackFindings.length > 0) {
-          const sample = rollbackFindings[0];
           await sendDedupedAlert({
             db,
             alertKey: `integrity:rollback:${member.id}:${capSnap.dateKey}`,
             kind: 'integrity.rollback',
-            title: `[${settings.boardTitle}] 检测到上报回退（已拦截）`,
-            message: `${member.name} 上报的小时桶数值低于历史高水位（如 ${sample.model} $${sample.prevUsd.toFixed(2)} -> $${sample.nextUsd.toFixed(2)}，共 ${rollbackFindings.length} 桶）。服务端已自动保留原高水位值。`,
+            title: `[${settings.boardTitle}] 检测到历史用量记录变小（已自动保留原值）`,
+            message: rollbackSummaryText,
             settings,
             payload: { memberName: member.name, rollbackCount: rollbackFindings.length },
             now,
@@ -1477,7 +1499,7 @@ export function createApp({
             db,
             alertKey: `integrity:odometer:${member.id}:${capSnap.dateKey}`,
             kind: 'integrity.odometer',
-            title: `[${settings.boardTitle}] 检测到本地历史数据库减少`,
+            title: `[${settings.boardTitle}] 检测到成员本地对话记录减少`,
             message: odometerShrinkSummary,
             settings,
             payload: { memberName: member.name },

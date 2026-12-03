@@ -2,6 +2,12 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.30] - 2026-12-02
+
+### Changed & Hardened
+- **Hide admin sidebar until unlocked (`packages/server-core/src/ui.mjs`)**: The Family Manager modal now starts in a compact locked card (`is-locked`, `460px` wide) with the left sidebar completely hidden until the admin key / session is verified, and cleanly collapses back on lock/logout.
+- **Persistent auth rate-limiting, atomic ticket consumption & client sync hardening (`packages/worker/migrations/0010_auth_failures.sql`, `packages/server-core/`, `packages/cli/src/client-state.mjs`, `packages/core/`)**: Persisted auth failure counters across Worker isolates, enforced atomic single-use CLI login ticket consumption, disallowed redirects on authenticated board API calls, preserved client sync checkpoints/offsets across batches and token rotations, defaulted public email & IP masking on, and hardened Docker Compose admin key requirements.
+
 ## [0.6.29] - 2026-12-02
 
 ### Changed

@@ -297,3 +297,10 @@ test('multi-group hosts registry: migrates legacy host.json, switches active gro
     rmSync(fakeHome, { recursive: true, force: true });
   }
 });
+
+test('Compose requires a nonempty admin key and the example environment supplies none', () => {
+  const compose = readFileSync(join(REPO_ROOT, 'docker-compose.yml'), 'utf8');
+  const envExample = readFileSync(join(REPO_ROOT, '.env.example'), 'utf8');
+  assert.match(compose, /^\s*AGY_FAMILY_ADMIN_KEY: "\$\{AGY_FAMILY_ADMIN_KEY:\?[^}]+\}"$/m);
+  assert.match(envExample, /^AGY_FAMILY_ADMIN_KEY=$/m);
+});

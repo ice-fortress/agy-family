@@ -9,6 +9,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { hashEmailSha256, maskEmailHint, normalizeEmail, normalizeSha256Hex } from './account.mjs';
+import { normalizeBaseUrl } from './invite.mjs';
 
 const EPOCH_SENTINEL_MS = 86_400_000;
 const RESET_TOLERANCE_MS = 5_000;
@@ -456,14 +457,14 @@ export async function pushMasterQuotaToServer({
   fetchFn = globalThis.fetch,
   timeoutMs = 15_000,
 } = {}) {
-  const base = String(url || '').trim().replace(/\/+$/, '');
-  if (!base) throw new Error('Board URL is required.');
+  const base = normalizeBaseUrl(url);
   if (!adminKey) throw new Error('Admin Key is required to push master subscription quota.');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetchFn(`${base}/api/admin/master-quota`, {
       method: 'POST',
+      redirect: 'error',
       headers: {
         'Content-Type': 'application/json',
         'X-Admin-Key': String(adminKey).trim(),

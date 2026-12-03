@@ -15,6 +15,7 @@ import {
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { normalizeBaseUrl, sameBoardUrl } from '../../core/src/invite.mjs';
 
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 const WORKERS_DEV_URL_RE = /https:\/\/[a-z0-9][a-z0-9.-]*\.workers\.dev\b/i;
@@ -162,6 +163,7 @@ export function upsertHostEntry(entry, { home = homedir(), setActive = true } = 
     const prev = reg.hosts[idx];
     merged = normalizeHostEntry({
       ...prev,
+      ...(sameBoardUrl(prev.url, norm.url) ? {} : { adminKey: '' }),
       ...norm,
       id: norm.id || prev.id,
       deployedAt: norm.deployedAt || prev.deployedAt,
@@ -192,6 +194,7 @@ export function resolveHostEntry(selector = '', { home = homedir() } = {}) {
   if (!q) {
     return reg.hosts.find((h) => h.id === reg.active) || reg.hosts[0] || null;
   }
+  if (/^https?:\/\//i.test(q)) return reg.hosts.find((h) => sameBoardUrl(h.url, q)) || null;
   // 1-based numeric index matching `agy-family ls` order
   if (/^\d+$/.test(q)) {
     const idx = Number(q) - 1;
@@ -216,6 +219,12 @@ export function resolveHostEntry(selector = '', { home = homedir() } = {}) {
   );
   if (partial.length === 1) return partial[0];
   return null;
+}
+
+export function savedBoardCredentials(url, { host, client, home = homedir() } = {}) {
+  const linked = sameBoardUrl(host?.url, url) ? host : readHostsRegistry({ home }).hosts.find((h) => sameBoardUrl(h.url, url));
+  const joined = sameBoardUrl(client?.url, url) ? client : null;
+  return { adminKey: linked?.adminKey || '', token: joined?.token || '', viewKey: joined?.viewKey || '' };
 }
 
 export function setActiveHost(selector, { home = homedir() } = {}) {
@@ -406,8 +415,7 @@ export async function adminApiRequest({
   fetchFn = globalThis.fetch,
   timeoutMs = 15_000,
 }) {
-  const base = String(url || '').trim().replace(/\/+$/, '');
-  if (!base) throw new Error('Board URL is required.');
+  const base = normalizeBaseUrl(url);
   if (!adminKey) throw new Error('Admin key is required.');
 
   const controller = new AbortController();
@@ -415,6 +423,7 @@ export async function adminApiRequest({
   try {
     const res = await fetchFn(`${base}${path}`, {
       method,
+      redirect: 'error',
       headers: {
         'X-Admin-Key': String(adminKey).trim(),
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),

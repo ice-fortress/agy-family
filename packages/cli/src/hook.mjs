@@ -5,20 +5,18 @@
 // - Stop hook: triggers a detached, throttled background delta sync right after each turn.
 
 import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   buildSyncPayload,
-  decodeInviteInput,
   extractEmailFromHookPayload,
   fetchBoardSummary,
   getOrCreateSharedDeviceId,
   hashEmailSha256,
   inspectStatusLineTap,
   noteAutoSyncCompleted,
-  pushSyncPayload,
   readLocalActiveEmailHint,
   readMasterConfig,
   rememberServerSyncInterval,
@@ -26,7 +24,10 @@ import {
   claimAutoSyncSlot,
   writeActiveAccountCache,
 } from '../../core/src/index.mjs';
-import { readHostsRegistry, resolveHostEntry } from './host.mjs';
+import { readHostsRegistry, resolveHostEntry, savedBoardCredentials } from './host.mjs';
+import { clientConfigDir, joinFamilyBoard, pushClientSync, readJsonSafe, writeJsonAtomic } from './client-state.mjs';
+
+export { clientConfigDir };
 
 export const FAMILY_HOOK_NAME = 'agy-family';
 const OVER_CAP_REMINDER_COOLDOWN_MS = 30 * 60 * 1000;
@@ -57,38 +58,6 @@ function shQuote(value) {
   return `'${String(value).replaceAll("'", "'\\''")}'`;
 }
 
-function writeJsonAtomic(filePath, data, mode = undefined) {
-  mkdirSync(dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmpPath, `${JSON.stringify(data, null, 2)}\n`, mode ? { encoding: 'utf8', mode } : 'utf8');
-  if (mode) {
-    try {
-      chmodSync(tmpPath, mode);
-    } catch {
-      // Ignore chmod failures on non-POSIX systems.
-    }
-  }
-  try {
-    renameSync(tmpPath, filePath);
-  } catch (err) {
-    try {
-      rmSync(tmpPath, { force: true });
-    } catch {
-      // Ignore temp cleanup failure.
-    }
-    throw err;
-  }
-}
-
-function readJsonSafe(filePath) {
-  try {
-    if (!existsSync(filePath)) return null;
-    return JSON.parse(readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''));
-  } catch {
-    return null;
-  }
-}
-
 export function agyHooksPath(home = homedir()) {
   return join(home, '.gemini', 'config', 'hooks.json');
 }
@@ -99,10 +68,6 @@ export function agySkillDir(home = homedir()) {
 
 export function agySkillPath(home = homedir()) {
   return join(agySkillDir(home), 'SKILL.md');
-}
-
-export function clientConfigDir(home = homedir()) {
-  return join(home, '.config', 'agy-family');
 }
 
 export function buildHookCommand(executable, cliPath, eventArg, platform = process.platform) {
@@ -567,31 +532,10 @@ export async function handlePreInvocation(
 
   if (cmd.kind === 'join') {
     try {
-      const parsed = decodeInviteInput(cmd.invite);
-      const existing = readJsonSafe(cfgPath) || {};
-      const nextCfg = {
-        deviceId: getOrCreateSharedDeviceId({ home, fallbackId: existing.deviceId }),
-        url: parsed.url,
-        token: parsed.token,
-        viewKey: parsed.viewKey || '',
-        expectedEmailHash: parsed.expectedEmailHash || '',
-        memberName: parsed.memberName || '',
-        boardTitle: parsed.boardTitle || '',
-        joinedAt: now,
-      };
-      writeJsonAtomic(cfgPath, nextCfg, 0o600);
-      rmSync(join(clientConfigDir(home), 'account-ledger.json'), { force: true });
+      const nextCfg = await joinFamilyBoard(cmd.invite, { home, now, fetchFn });
       const syncOut = syncRunner
         ? await syncRunner({ cfg: nextCfg, fullSync: true, home })
         : await runHeadlessSync({ cfg: nextCfg, fullSync: true, home, fetchFn });
-      if (syncOut?.member?.id) {
-        nextCfg.memberId = syncOut.member.id;
-        nextCfg.memberName = syncOut.member.name || nextCfg.memberName;
-        if (syncOut.member.expectedEmailHash !== undefined) {
-          nextCfg.expectedEmailHash = syncOut.member.expectedEmailHash || '';
-        }
-        writeJsonAtomic(cfgPath, nextCfg, 0o600);
-      }
       return buildZeroTokenMarkdownResponse(
         `✅ 已加入家庭组 **${nextCfg.boardTitle || nextCfg.url}**（成员：**${nextCfg.memberName || '已绑定'}**），并完成首次同步（\`${syncOut?.acceptedBuckets ?? 0}\` 个小时桶）。\n\n输入 \`/family\` 查看家庭组实时看板。`,
       );
@@ -635,13 +579,10 @@ export async function handlePreInvocation(
       targetHost = hostCfg;
     }
 
-    const openUrl = (cmd.joined ? cfg?.url : targetHost?.url || cfg?.url || '').replace(/\/+$/, '');
-    const matchedHost =
-      targetHost && targetHost.url === openUrl
-        ? targetHost
-        : readHostsRegistry({ home }).hosts.find((h) => h.url === openUrl) || null;
-    const openAdminKey = cmd.joined ? '' : matchedHost?.adminKey || '';
-    const openToken = cfg?.url && cfg.url.replace(/\/+$/, '') === openUrl ? cfg.token || '' : '';
+    const openUrl = (cmd.joined ? cfg?.url : targetHost?.url || cfg?.url) || '';
+    const saved = savedBoardCredentials(openUrl, { client: cfg, host: targetHost, home });
+    const openAdminKey = cmd.joined ? '' : saved.adminKey;
+    const openToken = saved.token;
 
     if (!openUrl || (!openToken && !openAdminKey)) {
       return buildZeroTokenMarkdownResponse(
@@ -667,11 +608,7 @@ export async function handlePreInvocation(
   }
 
   const effectiveUrl = cfg?.url || hostCfg?.url || '';
-  const effectiveToken = cfg?.token || '';
-  const effectiveAdminKey =
-    hostCfg?.url && effectiveUrl && hostCfg.url.replace(/\/+$/, '') === effectiveUrl.replace(/\/+$/, '')
-      ? hostCfg.adminKey || ''
-      : '';
+  const { adminKey: effectiveAdminKey } = savedBoardCredentials(effectiveUrl, { host: hostCfg, home });
 
   if (!cfg?.url || !cfg?.token) {
     if (effectiveUrl && effectiveAdminKey && cmd.kind === 'status') {
@@ -742,14 +679,14 @@ export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(),
   const lastResPath = join(dir, 'last-result.json');
 
   const cache = fullSync ? null : readJsonSafe(scanCachePath);
-  const prevHashes = fullSync ? null : readJsonSafe(syncedHashesPath);
+  const prevHashes = readJsonSafe(syncedHashesPath);
   const prevLedger = readJsonSafe(accountLedgerPath);
   const deviceId = getOrCreateSharedDeviceId({ home, fallbackId: cfg.deviceId });
 
   const { payload, scan, nextSyncedHashes, nextAccountLedger } = await buildSyncPayload({
     deviceId,
     clientKind: 'cli',
-    clientVersion: '0.6.29',
+    clientVersion: '0.6.30',
     home,
     fileCache: cache,
     syncedHashes: prevHashes,
@@ -768,8 +705,7 @@ export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(),
   }
   writeJsonAtomic(lastPayloadPath, payload, 0o600);
 
-  const res = await pushSyncPayload({ url: cfg.url, token: cfg.token, payload, fetchFn });
-  writeJsonAtomic(syncedHashesPath, nextSyncedHashes, 0o600);
+  const res = await pushClientSync({ cfg, payload, nextSyncedHashes, home, fetchFn });
   writeJsonAtomic(lastResPath, res, 0o600);
   rememberServerSyncInterval({ home, intervalSeconds: res?.syncIntervalSeconds });
   noteAutoSyncCompleted({ home });

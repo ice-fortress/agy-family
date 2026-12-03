@@ -46,39 +46,7 @@ import {
   writeMasterConfig,
 } from '../packages/core/src/index.mjs';
 
-function encodeVarint(value) {
-  let v = BigInt(value);
-  const bytes = [];
-  do {
-    let byte = Number(v & 0x7fn);
-    v >>= 7n;
-    if (v > 0n) byte |= 0x80;
-    bytes.push(byte);
-  } while (v > 0n);
-  return Buffer.from(bytes);
-}
-
-function encodeFieldVarint(fieldNum, value) {
-  return Buffer.concat([encodeVarint((fieldNum << 3) | 0), encodeVarint(value)]);
-}
-
-function encodeFieldBytes(fieldNum, buf) {
-  return Buffer.concat([encodeVarint((fieldNum << 3) | 2), encodeVarint(buf.length), buf]);
-}
-
-function makeStepMetadata({ tsMs, modelEnum = 1535, input = 50_000, output = 4_000, cacheRead = 200_000, thinking = 1_000 }) {
-  const sec = Math.floor(tsMs / 1000);
-  const nanos = (tsMs % 1000) * 1_000_000;
-  const tsMsg = Buffer.concat([encodeFieldVarint(1, sec), encodeFieldVarint(2, nanos)]);
-  const usageMsg = Buffer.concat([
-    encodeFieldVarint(1, modelEnum),
-    encodeFieldVarint(2, input),
-    encodeFieldVarint(3, output),
-    encodeFieldVarint(5, cacheRead),
-    encodeFieldVarint(10, thinking),
-  ]);
-  return Buffer.concat([encodeFieldBytes(8, tsMsg), encodeFieldBytes(9, usageMsg)]);
-}
+import { makeStepMetadata } from './fixtures/usage.mjs';
 
 test('parseStepUsageMetadata extracts only numeric usage fields and maps model enums', () => {
   const tsMs = Date.UTC(2026, 10, 29, 8, 15, 0);
@@ -126,6 +94,7 @@ test('scanLocalUsage + buildSyncPayload reads Desktop and CLI SQLite DBs read-on
     d2.close();
 
     const { payload, scan } = await buildSyncPayload({
+      refreshPersonalQuota: false,
       deviceId: deriveAnonymousDeviceId('test-seed'),
       clientKind: 'cli',
       home: fakeHome,
@@ -161,6 +130,7 @@ test('scanLocalUsage + buildSyncPayload reads Desktop and CLI SQLite DBs read-on
 
     // Second scan with cache skips disk DB reads cleanly.
     const second = await buildSyncPayload({
+      refreshPersonalQuota: false,
       deviceId: payload.deviceId,
       home: fakeHome,
       fileCache: scan.nextCache,
@@ -227,7 +197,7 @@ test('SQLite WAL mode: live uncheckpointed WAL frames invalidate scan cache and 
     writerDb.exec('PRAGMA wal_checkpoint(TRUNCATE)');
 
     // Scan 1 (baseline after checkpoint)
-    const first = await buildSyncPayload({ deviceId: 'wal_dev', home: fakeHome, now });
+    const first = await buildSyncPayload({ refreshPersonalQuota: false, deviceId: 'wal_dev', home: fakeHome, now });
     assert.equal(first.payload.buckets.length, 1);
     assert.equal(first.payload.buckets[0].steps, 1);
     assert.equal(first.payload.buckets[0].inputTokens, 100_000);
@@ -237,6 +207,7 @@ test('SQLite WAL mode: live uncheckpointed WAL frames invalidate scan cache and 
 
     // Scan 2 with node:sqlite + previous fileCache MUST invalidate via -wal stat and see 2 steps
     const second = await buildSyncPayload({
+      refreshPersonalQuota: false,
       deviceId: 'wal_dev',
       home: fakeHome,
       fileCache: first.scan.nextCache,
@@ -268,12 +239,13 @@ test('delta sync skips unchanged buckets and transmits only modified buckets unt
     ins.run(15, 3, makeStepMetadata({ tsMs: Date.UTC(2026, 10, 29, 9, 10, 0), modelEnum: 1530, input: 100_000, output: 10_000, cacheRead: 0 }));
 
     // 1. Initial full sync sends both buckets
-    const s1 = await buildSyncPayload({ deviceId: 'delta_dev', home: fakeHome, now });
+    const s1 = await buildSyncPayload({ refreshPersonalQuota: false, deviceId: 'delta_dev', home: fakeHome, now });
     assert.equal(s1.payload.syncMode, 'full');
     assert.equal(s1.payload.buckets.length, 2);
 
     // 2. Delta sync with unchanged data sends 0 buckets (lightweight heartbeat)
     const s2 = await buildSyncPayload({
+      refreshPersonalQuota: false,
       deviceId: 'delta_dev',
       home: fakeHome,
       fileCache: s1.scan.nextCache,
@@ -287,6 +259,7 @@ test('delta sync skips unchanged buckets and transmits only modified buckets unt
     // 3. Adding a step in hour 09:xx sends ONLY that 1 dirty bucket
     ins.run(15, 3, makeStepMetadata({ tsMs: Date.UTC(2026, 10, 29, 9, 40, 0), modelEnum: 1530, input: 50_000, output: 5_000, cacheRead: 0 }));
     const s3 = await buildSyncPayload({
+      refreshPersonalQuota: false,
       deviceId: 'delta_dev',
       home: fakeHome,
       syncedHashes: s2.nextSyncedHashes,
@@ -299,6 +272,7 @@ test('delta sync skips unchanged buckets and transmits only modified buckets unt
 
     // 4. fullSync: true sends all 2 buckets regardless of syncedHashes
     const s4 = await buildSyncPayload({
+      refreshPersonalQuota: false,
       deviceId: 'delta_dev',
       home: fakeHome,
       syncedHashes: s3.nextSyncedHashes,
@@ -421,6 +395,7 @@ test('SHA-256 email binding: detects local CLI/IDE account hash and excludes mid
     );
 
     const s1 = await buildSyncPayload({
+      refreshPersonalQuota: false,
       deviceId: 'acct_dev',
       clientKind: 'cli',
       home: fakeHome,
@@ -448,6 +423,7 @@ test('SHA-256 email binding: detects local CLI/IDE account hash and excludes mid
     );
 
     const s2 = await buildSyncPayload({
+      refreshPersonalQuota: false,
       deviceId: 'acct_dev',
       clientKind: 'cli',
       home: fakeHome,
@@ -465,6 +441,7 @@ test('SHA-256 email binding: detects local CLI/IDE account hash and excludes mid
     // 3. Switch BACK to family account (`alice.family@gmail.com`) BEFORE running new steps -> 0 dirty buckets (250k stayed excluded!)
     writeFileSync(tokFile, JSON.stringify({ id_token_email: 'alice.family@gmail.com' }), 'utf8');
     const s3 = await buildSyncPayload({
+      refreshPersonalQuota: false,
       deviceId: 'acct_dev',
       clientKind: 'cli',
       home: fakeHome,
@@ -484,6 +461,7 @@ test('SHA-256 email binding: detects local CLI/IDE account hash and excludes mid
       makeStepMetadata({ tsMs: Date.UTC(2026, 10, 29, 10, 40, 0), modelEnum: 1535, input: 50_000, output: 5_000, cacheRead: 0 }),
     );
     const s4 = await buildSyncPayload({
+      refreshPersonalQuota: false,
       deviceId: 'acct_dev',
       clientKind: 'cli',
       home: fakeHome,
@@ -533,6 +511,7 @@ test('SHA-256 email binding: detects local CLI/IDE account hash and excludes mid
     assert.equal(dualDet.bySource.cli, otherHash);
 
     const s5 = await buildSyncPayload({
+      refreshPersonalQuota: false,
       deviceId: 'acct_dev',
       clientKind: 'cli',
       home: fakeHome,
@@ -1305,5 +1284,33 @@ test('Cloud Code quota: keychain fallback on CLI email mismatch, statusline cach
     assert.ok(summaryCalls > callsAfter429);
   } finally {
     rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('a rolling 31-day scan keeps the oldest bucket complete until the whole hour expires', async () => {
+  const hour = Date.UTC(2026, 9, 10, 9);
+  const day = 24 * 3_600_000;
+  const temporary = join(tmpdir(), `agf-hour-boundary-${Date.now()}`);
+  const root = join(temporary, '.gemini', 'antigravity-cli', 'conversations');
+  mkdirSync(root, { recursive: true });
+  const db = new DatabaseSync(join(root, 'usage.db'));
+  try {
+    db.exec('CREATE TABLE steps (step_type INTEGER, status INTEGER, metadata BLOB)');
+    for (const minute of [10, 50]) {
+      db.prepare('INSERT INTO steps VALUES (15, 3, ?)').run(makeStepMetadata({ tsMs: hour + minute * 60_000 }));
+    }
+    const scan = (minute, overrides) => buildSyncPayload({ home: temporary, deviceId: 'device', refreshPersonalQuota: false,
+      now: hour + 31 * day + minute * 60_000, ...overrides });
+    const first = await scan(5);
+    assert.equal(first.payload.buckets[0].steps, 2);
+    const second = await scan(30, { fileCache: first.scan.nextCache, syncedHashes: first.nextSyncedHashes });
+    assert.deepEqual(second.nextSyncedHashes, first.nextSyncedHashes);
+    assert.deepEqual(second.payload.buckets, []);
+    const expired = await scan(60, { syncedHashes: second.nextSyncedHashes });
+    assert.deepEqual(expired.nextSyncedHashes, {});
+    assert.deepEqual(expired.payload.buckets, []);
+  } finally {
+    db.close();
+    rmSync(temporary, { recursive: true, force: true });
   }
 });

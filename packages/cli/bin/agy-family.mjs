@@ -10,14 +10,13 @@ process.emitWarning = function (warning, ...args) {
 };
 
 import { execSync, spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   buildSyncPayload,
   claimAutoSyncSlot,
-  decodeInviteInput,
   extractEmailFromHookPayload,
   extractLocalSubscriptionQuota,
   fetchBoardSummary,
@@ -36,7 +35,6 @@ import {
   pushMasterQuotaToServer,
   syncPersonalAccountQuota,
   noteAutoSyncCompleted,
-  pushSyncPayload,
   readLocalActiveEmailHint,
   rememberServerSyncInterval,
   resolveSyncIntervalSeconds,
@@ -50,6 +48,7 @@ import {
   writeActiveAccountCache,
   writeMasterConfig,
 } from '../../core/src/index.mjs';
+import { clientConfigDir as configBaseDir, joinFamilyBoard, pushClientSync, readJsonSafe, writeJsonAtomic } from '../src/client-state.mjs';
 import { startNodeServer } from '../../server-node/src/server.mjs';
 import {
   handlePreInvocation,
@@ -69,18 +68,15 @@ import {
   readHostsRegistry,
   removeHostEntry,
   resolveHostEntry,
+  savedBoardCredentials,
   sanitizeWorkerName,
   setActiveHost,
   upsertHostEntry,
 } from '../src/host.mjs';
 
-const CLI_VERSION = '0.6.29';
+const CLI_VERSION = '0.6.30';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 const PACKAGE_ROOT = resolve(dirname(THIS_CLI_PATH), '..', '..', '..');
-
-function configBaseDir(home = homedir()) {
-  return join(home, '.config', 'agy-family');
-}
 
 function clientConfigPath(home = homedir()) {
   return join(configBaseDir(home), 'client.json');
@@ -107,22 +103,7 @@ function accountLedgerPath(home = homedir()) {
 }
 
 function writePrivateJson(filePath, obj) {
-  mkdirSync(dirname(filePath), { recursive: true });
-  writeFileSync(filePath, JSON.stringify(obj, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
-  try {
-    chmodSync(filePath, 0o600);
-  } catch {
-    // Ignore on platforms without POSIX chmod.
-  }
-}
-
-function readJsonSafe(filePath) {
-  try {
-    if (!existsSync(filePath)) return null;
-    return JSON.parse(readFileSync(filePath, 'utf8'));
-  } catch {
-    return null;
-  }
+  writeJsonAtomic(filePath, obj, 0o600);
 }
 
 function getOrCreateClientConfig(home = homedir()) {
@@ -162,7 +143,7 @@ Join a Family Group (Member):
                                                 Join a Google Family Group board & enable /family in IDE + CLI
   agy-family sync [--dry-run] [--watch] [--full] [--refresh-quota] [--no-probe] [--quiet]
                                                 Sync local usage and upload personal 5h/weekly quota (Cloud Code, same calls as Cockpit Tools)
-  agy-family status [--period today|7d|cycle|30d] [--group <name|index>]
+  agy-family status [--period today|7d|cycle|30d] [--group <name|index>] [--url <url>] [--view-key <key>]
                                                 View your quota progress and family leaderboard
   agy-family audit                              Inspect the exact last transmitted JSON payload
   agy-family pricing [sync]                     View or sync 3-tier model pricing cache (models.dev / litellm)
@@ -184,7 +165,7 @@ Host Your Own Board (Family Manager — supports multiple family groups):
 
 Privacy guarantee:
   Only read-only numeric SQLite metadata (hour bucket, model, token counts, est. USD) is scanned.
-  Prompts, replies, code, file paths, and Google credentials are NEVER read or uploaded.`);
+  Prompts, replies, code, file paths, and Google credentials are never uploaded to the board.`);
 }
 
 function openUrlInSystemBrowser(targetUrl, platform = process.platform) {
@@ -227,7 +208,7 @@ async function runMasterQuotaSync({
   const mCfg = readMasterConfig({ home });
   const host = readHostConfig({ home });
   const targetUrl = urlOverride || host?.url || '';
-  const targetKey = adminKeyOverride || host?.adminKey || '';
+  const targetKey = adminKeyOverride || savedBoardCredentials(targetUrl, { host, home }).adminKey;
   if (!mCfg || !targetUrl || !targetKey) return null;
 
   if (!noProbe) {
@@ -338,7 +319,7 @@ async function runSyncOnce({
   }
 
   const cache = fullSync ? null : readJsonSafe(scanCachePath(home));
-  const prevHashes = dryRun || fullSync ? null : readJsonSafe(syncedHashesPath(home));
+  const prevHashes = dryRun ? null : readJsonSafe(syncedHashesPath(home));
   const prevLedger = readJsonSafe(accountLedgerPath(home));
   const deviceId = getOrCreateSharedDeviceId({ home, fallbackId: cfg.deviceId || '' });
 
@@ -378,8 +359,7 @@ async function runSyncOnce({
     writePrivateJson(accountLedgerPath(home), nextAccountLedger);
   }
   writePrivateJson(lastPayloadPath(home), payload);
-  const res = await pushSyncPayload({ url: cfg.url, token: cfg.token, payload });
-  writePrivateJson(syncedHashesPath(home), nextSyncedHashes);
+  const res = await pushClientSync({ cfg, payload, nextSyncedHashes, home });
   writePrivateJson(lastResultPath(home), res);
   rememberServerSyncInterval({ home, intervalSeconds: res?.syncIntervalSeconds });
   noteAutoSyncCompleted({ home });
@@ -555,21 +535,7 @@ async function runHookCommand(eventArg) {
 }
 
 async function performJoin({ rawInvite, noHook = false }) {
-  const parsed = decodeInviteInput(rawInvite);
-  const prev = getOrCreateClientConfig();
-  const next = {
-    deviceId: getOrCreateSharedDeviceId({ fallbackId: prev.deviceId }),
-    url: parsed.url,
-    token: parsed.token,
-    memberName: parsed.memberName || prev.memberName || '',
-    boardTitle: parsed.boardTitle || prev.boardTitle || '',
-    ...(parsed.viewKey ? { viewKey: parsed.viewKey } : {}),
-    ...(parsed.expectedEmailHash ? { expectedEmailHash: parsed.expectedEmailHash } : {}),
-    joinedAt: Date.now(),
-  };
-  writePrivateJson(clientConfigPath(), next);
-  rmSync(syncedHashesPath(), { force: true });
-  rmSync(accountLedgerPath(), { force: true });
+  const next = await joinFamilyBoard(rawInvite);
   console.log(`✓ Saved invite for "${next.memberName || 'member'}" -> ${next.url}`);
 
   if (!noHook) {
@@ -1058,19 +1024,12 @@ async function main() {
       process.exit(1);
     }
 
-    const matchedHostForUrl =
-      selectedHost && selectedHost.url && selectedHost.url.replace(/\/+$/, '') === targetUrl
-        ? selectedHost
-        : readHostsRegistry().hosts.find((h) => h.url && h.url.replace(/\/+$/, '') === targetUrl) || null;
-    const hostMatches = Boolean(!openJoined && matchedHostForUrl?.adminKey);
-    const clientMatches = Boolean(cfg?.url && cfg.url.replace(/\/+$/, '') === targetUrl && cfg.token);
-    const useAdminKey = readonly || openJoined ? '' : (adminKeyOverride || (hostMatches ? matchedHostForUrl.adminKey : ''));
-    const useToken = clientMatches ? cfg.token : (!useAdminKey && cfg?.token ? cfg.token : '');
+    const saved = savedBoardCredentials(targetUrl, { host: selectedHost, client: cfg });
 
     const res = await requestWebLoginTicket({
       url: targetUrl,
-      token: useToken,
-      adminKey: useAdminKey,
+      token: saved.token,
+      adminKey: adminKeyOverride || (openJoined || (readonly && saved.token) ? '' : saved.adminKey),
       readonly: readonly || openJoined,
       ttlSec,
     });
@@ -1098,23 +1057,22 @@ async function main() {
       console.error(`Hosted family group not found: "${groupSelector}". Run "agy-family ls" to see all family groups.`);
       process.exit(1);
     }
-    const targetUrl = (groupSelector ? host?.url : cfg.url || host?.url) || '';
+    const targetUrl = readFlag(args, '--url') || (groupSelector ? host?.url : cfg.url || host?.url) || '';
     if (!targetUrl) {
       console.error('Not joined to any family group yet. Run: agy-family join <agyfam://join?...>');
       process.exit(1);
     }
     const pIdx = args.indexOf('--period');
     const period = pIdx >= 0 ? args[pIdx + 1] || 'today' : 'today';
-    const kIdx = args.indexOf('--view-key');
-    const viewKey = kIdx >= 0 ? args[kIdx + 1] || '' : cfg.viewKey || '';
-    const normTargetUrl = targetUrl.replace(/\/+$/, '');
-    const hostMatches = Boolean(host?.url && host.url.replace(/\/+$/, '') === normTargetUrl && host.adminKey);
-    const clientMatches = Boolean(cfg?.url && cfg.url.replace(/\/+$/, '') === normTargetUrl && cfg.token);
+    const saved = savedBoardCredentials(targetUrl, { host, client: cfg });
+    const viewKey = readFlag(args, '--view-key') || saved.viewKey;
+    const adminKey = readFlag(args, '--admin-key') || saved.adminKey;
+    if (!viewKey && !saved.token && !adminKey) throw new Error('No credentials for this board. Join it or pass --view-key.');
     const board = await fetchBoardSummary({
       url: targetUrl,
       viewKey,
-      token: clientMatches ? cfg.token : '',
-      adminKey: hostMatches ? host.adminKey : '',
+      token: saved.token,
+      adminKey,
       period,
     });
     const s = board.summary || {};
@@ -1284,8 +1242,10 @@ async function main() {
       console.error(`Hosted family group not found: "${groupSelector}". Run "agy-family ls" to see all family groups.`);
       process.exit(1);
     }
-    const url = readFlag(args, '--url') || hostCfg?.url || '';
-    const adminKey = readFlag(args, '--admin-key') || hostCfg?.adminKey || process.env.AGY_FAMILY_ADMIN_KEY || '';
+    const urlOverride = readFlag(args, '--url');
+    const url = urlOverride || hostCfg?.url || '';
+    const adminKey = readFlag(args, '--admin-key') || savedBoardCredentials(url, { host: hostCfg }).adminKey ||
+      (!urlOverride && !groupSelector ? process.env.AGY_FAMILY_ADMIN_KEY : '');
     if (!url || !adminKey) {
       console.error(
         'No hosted board configured locally. Run "agy-family deploy" first, or link an existing board with:\n  agy-family host link --url <https://...> --admin-key <adm_...>',
@@ -1313,7 +1273,7 @@ async function main() {
     }
     const m = res.member || {};
     console.log(`✓ Created ${m.role === 'manager' ? 'Family Manager' : 'member'} "${m.name || memberName}" on ${url}`);
-    if (m.emailHint) console.log(`  Bound Google Email : ${m.emailHint} (SHA-256 only; non-family auto-excluded)`);
+    if (m.emailHint) console.log(`  Bound Google Email : ${m.emailHint} (SHA-256 account binding)`);
     if (m.quotaPct != null) console.log(`  Quota Share        : ${m.quotaPct}%`);
     console.log('\nSend this one-line join command (works for both Antigravity Desktop IDE & agy CLI):');
     console.log(`  ${res.joinCommand}`);
@@ -1334,7 +1294,7 @@ async function main() {
       process.exit(1);
     }
     const targetUrl = urlOverride || host?.url || '';
-    const targetKey = adminKeyOverride || host?.adminKey || '';
+    const targetKey = adminKeyOverride || savedBoardCredentials(targetUrl, { host }).adminKey;
 
     if (action === 'unlink' || action === 'remove' || action === 'clear') {
       const sl = uninstallStatusLineTap();
@@ -1345,6 +1305,8 @@ async function main() {
       }
       return;
     }
+
+    if (urlOverride && !targetKey) throw new Error('No admin key for this board. Link it or pass --admin-key.');
 
     if (action === 'set') {
       if (!targetUrl || !targetKey) {

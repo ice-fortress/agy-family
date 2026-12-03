@@ -33,7 +33,19 @@ export function normalizeBaseUrl(rawUrl) {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error(`Board URL must use http:// or https:// (got ${parsed.protocol})`);
   }
-  return parsed.toString().replace(/\/+$/, '');
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error('Board URL must be a base URL without credentials, a query, or a fragment.');
+  }
+  return (parsed.origin + parsed.pathname).replace(/\/+$/, '');
+}
+
+export function sameBoardUrl(a, b) {
+  if (!a || !b) return false;
+  try {
+    return normalizeBaseUrl(a) === normalizeBaseUrl(b);
+  } catch {
+    return false;
+  }
 }
 
 export function encodeInviteUri({

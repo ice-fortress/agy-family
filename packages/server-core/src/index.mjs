@@ -2,6 +2,7 @@
 // and Docker / Node.js (built-in node:sqlite).
 
 import { encodeInviteUri } from '../../core/src/invite.mjs';
+import { MAX_BUCKETS_PER_SYNC } from '../../core/src/buckets.mjs';
 import { clampSyncIntervalSeconds } from '../../core/src/sync-interval-policy.mjs';
 import { estimateUsageUsd } from '../../core/src/pricing.mjs';
 import { normalizeModelName } from '../../core/src/protobuf.mjs';
@@ -27,8 +28,7 @@ import {
 import { FAVICON_SVG, renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.6.29';
-const MAX_BUCKETS_PER_SYNC = 1000;
+export const SERVER_VERSION = '0.6.30';
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
 const MAX_STEPS_PER_BUCKET = 50_000;
@@ -568,36 +568,31 @@ export function createApp({
   authRateLimit = { maxFailures: 5, windowMs: 120_000, lockMs: 60_000 },
 } = {}) {
   let migrated = false;
-  const authFailures = new Map();
-
-  function checkRateLimit(scope, ip, now) {
+  async function checkRateLimit(scope, ip, now) {
     if (!authRateLimit || !authRateLimit.maxFailures) return null;
-    const key = `${scope}:${ip}`;
-    const rec = authFailures.get(key);
-    if (!rec) return null;
-    if (rec.lockedUntil && now < rec.lockedUntil) {
-      const retrySec = Math.max(1, Math.ceil((rec.lockedUntil - now) / 1000));
-      return { retrySec };
-    }
-    if (now > rec.resetAt) authFailures.delete(key);
-    return null;
+    const row = await db.get('SELECT failures, last_failure_at FROM auth_failures WHERE bucket = ?', [await sha256Hex(`${scope}:${ip}`)]);
+    if (!row || row.failures < authRateLimit.maxFailures) return null;
+    const remaining = row.last_failure_at + authRateLimit.lockMs - now;
+    return remaining > 0 ? { retrySec: Math.ceil(remaining / 1000) } : null;
   }
 
-  function recordAuthFailure(scope, ip, now) {
+  async function recordAuthFailure(scope, ip, now) {
     if (!authRateLimit || !authRateLimit.maxFailures) return;
-    if (authFailures.size > 500) {
-      const oldest = authFailures.keys().next().value;
-      if (oldest) authFailures.delete(oldest);
-    }
-    const key = `${scope}:${ip}`;
-    const prev = authFailures.get(key);
-    const count = prev && now <= prev.resetAt ? prev.count + 1 : 1;
-    const lockedUntil = count >= authRateLimit.maxFailures ? now + authRateLimit.lockMs : 0;
-    authFailures.set(key, { count, resetAt: now + authRateLimit.windowMs, lockedUntil });
+    await runBatchedWrites(db, [
+      { sql: 'DELETE FROM auth_failures WHERE last_failure_at < ?', params: [now - Math.max(authRateLimit.windowMs, authRateLimit.lockMs)] },
+      {
+        sql: `INSERT INTO auth_failures (bucket, failures, last_failure_at) VALUES (?, 1, ?)
+              ON CONFLICT (bucket) DO UPDATE SET
+                failures = CASE WHEN last_failure_at >= ? THEN failures + 1 ELSE 1 END,
+                last_failure_at = MAX(last_failure_at, excluded.last_failure_at)`,
+        params: [await sha256Hex(`${scope}:${ip}`), now, now - authRateLimit.windowMs],
+      },
+    ]);
   }
 
-  function clearAuthFailure(scope, ip) {
-    authFailures.delete(`${scope}:${ip}`);
+  async function clearAuthFailure(scope, ip) {
+    if (!authRateLimit || !authRateLimit.maxFailures) return;
+    await db.run('DELETE FROM auth_failures WHERE bucket = ?', [await sha256Hex(`${scope}:${ip}`)]);
   }
 
   async function initIfNeeded() {
@@ -681,7 +676,7 @@ export function createApp({
         };
       }
       const mHash = await sha256Hex(bearer);
-      const mem = await db.get('SELECT id, name, role, active FROM members WHERE token_hash = ? AND active = 1', [mHash]);
+      const mem = await db.get('SELECT id, name, role, expected_email_hash FROM members WHERE token_hash = ? AND active = 1', [mHash]);
       if (mem) {
         return {
           authenticated: true,
@@ -691,6 +686,7 @@ export function createApp({
           memberId: mem.id,
           memberName: mem.name,
           memberRole: mem.role,
+          expectedEmailHash: mem.expected_email_hash || null,
         };
       }
     }
@@ -725,7 +721,7 @@ export function createApp({
       );
     }
     const ip = extractClientIp(request);
-    const blocked = checkRateLimit('admin', ip, now);
+    const blocked = await checkRateLimit('admin', ip, now);
     if (blocked) {
       return adminJsonRes(
         { error: `Too many failed admin login attempts. Retry in ${blocked.retrySec}s.` },
@@ -737,10 +733,10 @@ export function createApp({
     if (provided) {
       const ok = await timingSafeEqualStr(provided, adminKey);
       if (ok) {
-        clearAuthFailure('admin', ip);
+        await clearAuthFailure('admin', ip);
         return null;
       }
-      recordAuthFailure('admin', ip, now);
+      await recordAuthFailure('admin', ip, now);
       return adminJsonRes({ error: 'Invalid admin key.' }, 401);
     }
 
@@ -751,11 +747,11 @@ export function createApp({
       if (!hasValidCsrfGuard(request, reqUrl)) {
         return adminJsonRes({ error: 'Cross-site request blocked.' }, 403);
       }
-      clearAuthFailure('admin', ip);
+      await clearAuthFailure('admin', ip);
       return null;
     }
 
-    recordAuthFailure('admin', ip, now);
+    await recordAuthFailure('admin', ip, now);
     return adminJsonRes({ error: 'Invalid admin key.' }, 401);
   }
 
@@ -794,7 +790,7 @@ export function createApp({
 
     if (settings.boardViewKey) {
       const ip = extractClientIp(request);
-      const blocked = checkRateLimit('view', ip, now);
+      const blocked = await checkRateLimit('view', ip, now);
       if (blocked) {
         return {
           ok: false,
@@ -808,10 +804,10 @@ export function createApp({
       const providedKey = request.headers.get('x-view-key') || url.searchParams.get('key') || '';
       const ok = await timingSafeEqualStr(providedKey, settings.boardViewKey);
       if (!ok) {
-        recordAuthFailure('view', ip, now);
+        await recordAuthFailure('view', ip, now);
         return { ok: false, response: jsonRes({ error: 'View key required.', authMode: 'view-key' }, 401) };
       }
-      clearAuthFailure('view', ip);
+      await clearAuthFailure('view', ip);
     }
 
     return {
@@ -871,11 +867,11 @@ export function createApp({
         }
         const tHash = await sha256Hex(rawTicket);
         const ticketRow = await db.get(
-          'SELECT ticket_hash, member_id, scope, expires_at FROM web_tickets WHERE ticket_hash = ? AND expires_at > ?',
+          `DELETE FROM web_tickets WHERE ticket_hash = ? AND expires_at > ?
+           RETURNING member_id, scope, (SELECT token_hash FROM members WHERE id = web_tickets.member_id AND active = 1) AS token_hash_snapshot`,
           [tHash, now],
         );
-        // Atomic single-use burn + opportunistic cleanup of expired tickets
-        await db.run('DELETE FROM web_tickets WHERE ticket_hash = ? OR expires_at <= ?', [tHash, now]);
+        // Expired tickets are pruned when minting the next ticket.
         if (!ticketRow) {
           return htmlRes(
             renderTicketErrorHtml('登录票据已失效或已使用', '一次性登录链接仅限单次使用（60 秒有效）。请在终端重新执行：'),
@@ -883,16 +879,11 @@ export function createApp({
           );
         }
 
-        let tokenHashSnapshot = null;
-        if (ticketRow.member_id) {
-          const mem = await db.get('SELECT id, token_hash, active FROM members WHERE id = ?', [ticketRow.member_id]);
-          if (!mem || !mem.active) {
-            return htmlRes(
-              renderTicketErrorHtml('成员权限已失效', '该家庭组成员已被停用或移除，无法登录看板。'),
-              403,
-            );
-          }
-          tokenHashSnapshot = mem.token_hash;
+        if (ticketRow.member_id && !ticketRow.token_hash_snapshot) {
+          return htmlRes(
+            renderTicketErrorHtml('成员权限已失效', '该家庭组成员已被停用或移除，无法登录看板。'),
+            403,
+          );
         }
 
         const rawSession = randomToken('ags', 24);
@@ -904,7 +895,7 @@ export function createApp({
             params: [
               sessionHash,
               ticketRow.member_id || null,
-              tokenHashSnapshot,
+              ticketRow.token_hash_snapshot,
               ticketRow.scope === 'admin' ? 'admin' : 'member',
               now + SESSION_TTL_MS,
               now,
@@ -928,7 +919,7 @@ export function createApp({
       // Mint one-time CLI login ticket (authenticated via member Bearer token and/or Admin Key)
       if (request.method === 'POST' && path === '/api/auth/ticket') {
         const ip = extractClientIp(request);
-        const blocked = checkRateLimit('ticket', ip, now);
+        const blocked = await checkRateLimit('ticket', ip, now);
         if (blocked) {
           return adminJsonRes(
             { error: `Too many failed auth attempts. Retry in ${blocked.retrySec}s.` },
@@ -958,10 +949,10 @@ export function createApp({
         }
 
         if (!isAdminAuth && !memberRow) {
-          recordAuthFailure('ticket', ip, now);
+          await recordAuthFailure('ticket', ip, now);
           return adminJsonRes({ error: 'Valid member token or admin key required.' }, 401);
         }
-        clearAuthFailure('ticket', ip);
+        await clearAuthFailure('ticket', ip);
 
         const wantReadonly = Boolean(body?.readonly);
         const scope = isAdminAuth && !wantReadonly ? 'admin' : 'member';
@@ -1021,6 +1012,7 @@ export function createApp({
           isAdmin: caller.isAdmin,
           memberId: caller.memberId,
           memberName: caller.memberName,
+          ...(caller.via === 'member-token' ? { expectedEmailHash: caller.expectedEmailHash } : {}),
         });
       }
 
@@ -1205,7 +1197,7 @@ export function createApp({
         let minHour = Infinity;
         let maxHour = -Infinity;
 
-        for (const b of effectiveRawBuckets) {
+        for (const [index, b] of effectiveRawBuckets.entries()) {
           if (!b || typeof b !== 'object') continue;
           const hourMs = Math.floor(Number(b.hourMs));
           if (!Number.isFinite(hourMs) || hourMs < minAllowedTs || hourMs > maxAllowedTs) continue;
@@ -1236,6 +1228,7 @@ export function createApp({
           if (normalizedHour < minHour) minHour = normalizedHour;
           if (normalizedHour > maxHour) maxHour = normalizedHour;
           normalizedBuckets.push({
+            index,
             normalizedHour,
             source,
             model,
@@ -1449,8 +1442,8 @@ export function createApp({
         await runBatchedWrites(db, writeStmts);
         const accepted = normalizedBuckets.length;
 
-        const masterSubscriptionQuota = await loadMasterSubscriptionQuota(db, now);
         if (masterQuotaUpdated) {
+          const masterSubscriptionQuota = await loadMasterSubscriptionQuota(db, now);
           await maybeDetectUnattributedQuotaDrop({
             db,
             prevMasterQuota,
@@ -1566,9 +1559,10 @@ export function createApp({
         return jsonRes({
           ok: true,
           acceptedBuckets: accepted,
+          ...(accepted > 0 && accepted < buckets.length ? { acceptedBucketIndexes: normalizedBuckets.map((b) => b.index) } : {}),
           pausedByAccountMismatch: accountStatus === 'mismatch',
           masterQuotaUpdated,
-          masterSubscriptionQuota,
+          masterSubscriptionQuota: todayBoard.masterSubscriptionQuota,
           integrityBlocked: integrityBlockedCount,
           syncMode: body.syncMode === 'delta' ? 'delta' : 'full',
           syncedAt: now,

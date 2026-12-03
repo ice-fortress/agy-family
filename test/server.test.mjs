@@ -775,7 +775,7 @@ test('Percentage-first quota allocation: auto-equal split, mixed pinned + auto s
   db.close();
 });
 
-test('Google Family email SHA-256 binding: skips non-family sync buckets, shows full email by default, and masks cleanly when admin enables maskPublicEmail', async () => {
+test('Google Family email SHA-256 binding: skips non-family sync buckets, masks email by default and honors the explicit full-display setting', async () => {
   const { hashEmailSha256, decodeInviteInput } = await import('../packages/core/src/index.mjs');
   const db = createSqliteAdapter(':memory:');
   const now = Date.UTC(2026, 10, 29, 11, 0, 0);
@@ -848,32 +848,24 @@ test('Google Family email SHA-256 binding: skips non-family sync buckets, shows 
   assert.equal(mismatchSync.member.expectedEmailHash, expectedHash);
   assert.equal(mismatchSync.member.dailyUsedUsd, 0);
 
-  // 4. Default (maskPublicEmail=false): board shows full email + accountStatus='mismatch', NEVER leaks expected_email_hash
+  // The default public response masks email and omits the stored fingerprint.
   const boardMismatch = await (await req('/api/board?period=today')).json();
   const aliceMismatch = boardMismatch.members[0];
   assert.equal(aliceMismatch.accountBound, true);
-  assert.equal(aliceMismatch.email, 'alice.member@gmail.com');
-  assert.equal(aliceMismatch.emailHint, 'alice.member@gmail.com');
+  assert.equal(aliceMismatch.email, 'al***@gmail.com');
+  assert.equal(aliceMismatch.emailHint, 'al***@gmail.com');
   assert.equal(aliceMismatch.accountStatus, 'mismatch');
   assert.equal(aliceMismatch.usedUsd, 0);
-  assert.equal(boardMismatch.rules.maskPublicEmail, false);
+  assert.equal(boardMismatch.rules.maskPublicEmail, true);
   const rawBoardStr = JSON.stringify(boardMismatch);
   assert.equal(rawBoardStr.includes(expectedHash), false);
 
-  // 4b. When admin enables maskPublicEmail=true: board masks email as al***@gmail.com and NEVER leaks raw email
-  const maskOnRes = await req('/api/admin/settings', {
-    method: 'PATCH',
-    headers: adminHeaders,
-    body: { maskPublicEmail: true },
-  });
-  assert.equal(maskOnRes.status, 200);
-  const boardMasked = await (await req('/api/board?period=today')).json();
-  assert.equal(boardMasked.rules.maskPublicEmail, true);
-  assert.equal(boardMasked.members[0].emailHint, 'al***@gmail.com');
-  assert.equal(JSON.stringify(boardMasked).includes('alice.member@gmail.com'), false);
-
-  // Reset back to default (unmasked)
-  await req('/api/admin/settings', { method: 'PATCH', headers: adminHeaders, body: { maskPublicEmail: false } });
+  assert.equal(rawBoardStr.includes('alice.member@gmail.com'), false);
+  const maskOff = await req('/api/admin/settings', { method: 'PATCH', headers: adminHeaders, body: { maskPublicEmail: false } });
+  assert.equal(maskOff.status, 200);
+  const boardOpen = await (await req('/api/board')).json();
+  assert.equal(boardOpen.rules.maskPublicEmail, false);
+  assert.equal(boardOpen.members[0].email, 'alice.member@gmail.com');
 
   // 5. Switch to bound family email (`expectedHash`) -> server accepts buckets and flips status to 'verified'
   const verifiedSync = await (
@@ -1144,7 +1136,7 @@ test('Custom date range & yesterday window: filters both lower and upper bounds 
   db.close();
 });
 
-test('device & IP telemetry: shows full IP by default on board and strictly masks public IPs when admin enables maskPublicIp', async () => {
+test('device & IP telemetry: masks IP by default on board and detail, and honors the explicit full-display setting', async () => {
   const db = createSqliteAdapter(':memory:');
   const now = Date.UTC(2026, 10, 30, 8, 0, 0);
   const app = createApp({
@@ -1227,27 +1219,6 @@ test('device & IP telemetry: shows full IP by default on board and strictly mask
   assert.equal(winDev.lastCountry, 'JP');
   assert.equal(winDev.platform, 'Windows');
 
-  // 2. Default (maskPublicIp=false): /api/board & /api/board/member/:id show full IP + OS + deviceCount
-  const boardOpen = await (await req('/api/board?period=today')).json();
-  assert.equal(boardOpen.rules.maskPublicIp, false);
-  assert.equal(JSON.stringify(boardOpen).includes('dev_macbook_abcd'), false);
-  const pubRowOpen = boardOpen.members.find((m) => m.id === created.member.id);
-  assert.equal(pubRowOpen.deviceCount, 2);
-  assert.ok(['macOS', 'Windows'].includes(pubRowOpen.lastPlatform));
-  assert.ok(['203.0.113.42', '2001:db8:85a3::8a2e:370:7334'].includes(pubRowOpen.lastMaskedIp));
-
-  const detailOpen = await (await req(`/api/board/member/${created.member.id}?period=today`)).json();
-  assert.equal(detailOpen.devices.find((d) => d.deviceId === 'dev_macbook_abcd').maskedIp, '203.0.113.42');
-  assert.equal(detailOpen.devices.find((d) => d.deviceId === 'dev_winpc_9876').maskedIp, '2001:db8:85a3::8a2e:370:7334');
-
-  // 3. When admin enables maskPublicIp=true: public board & member detail strictly mask IPs, while admin overview still has full IPs
-  const maskIpOn = await req('/api/admin/settings', {
-    method: 'PATCH',
-    headers: adminHeaders,
-    body: { maskPublicIp: true },
-  });
-  assert.equal(maskIpOn.status, 200);
-
   const board = await (await req('/api/board?period=today')).json();
   assert.equal(board.rules.maskPublicIp, true);
   const boardStr = JSON.stringify(board);
@@ -1272,6 +1243,20 @@ test('device & IP telemetry: shows full IP by default on board and strictly mask
   assert.equal(pubWin.maskedIp, '2001:db8:*:*');
   assert.equal(pubWin.country, 'JP');
   assert.equal(pubWin.platform, 'Windows');
+
+  const maskOff = await req('/api/admin/settings', { method: 'PATCH', headers: adminHeaders, body: { maskPublicIp: false } });
+  assert.equal(maskOff.status, 200);
+  const boardOpen = await (await req('/api/board?period=today')).json();
+  assert.equal(boardOpen.rules.maskPublicIp, false);
+  assert.equal(JSON.stringify(boardOpen).includes('dev_macbook_abcd'), false);
+  const pubRowOpen = boardOpen.members.find((m) => m.id === created.member.id);
+  assert.equal(pubRowOpen.deviceCount, 2);
+  assert.ok(['macOS', 'Windows'].includes(pubRowOpen.lastPlatform));
+  assert.ok(['203.0.113.42', '2001:db8:85a3::8a2e:370:7334'].includes(pubRowOpen.lastMaskedIp));
+
+  const detailOpen = await (await req(`/api/board/member/${created.member.id}?period=today`)).json();
+  assert.equal(detailOpen.devices.find((d) => d.deviceId === 'dev_macbook_abcd').maskedIp, '203.0.113.42');
+  assert.equal(detailOpen.devices.find((d) => d.deviceId === 'dev_winpc_9876').maskedIp, '2001:db8:85a3::8a2e:370:7334');
 
   // 4. Deleting member cleans up member_devices rows
   const delRes = await req(`/api/admin/members/${created.member.id}`, { method: 'DELETE', headers: adminHeaders });
@@ -1570,6 +1555,8 @@ test('collaborative family quota reconciliation: verified members sync shared po
   assert.equal(lkjSync.masterQuotaUpdated, true);
   assert.equal(lkjSync.masterSubscriptionQuota.configured, true);
   assert.equal(lkjSync.masterSubscriptionQuota.syncMode, 'collaborative');
+  assert.equal(lkjSync.masterSubscriptionQuota.accountLabel, 'xy***@gmail.com');
+  assert.equal(JSON.stringify(lkjSync).includes('xyy4718@gmail.com'), false);
   assert.equal(lkjSync.masterSubscriptionQuota.planTier, 'Google AI Pro');
   assert.equal(lkjSync.masterSubscriptionQuota.gemini.fiveHourPct, 74);
   assert.equal(lkjSync.masterSubscriptionQuota.gemini.weeklyPct, 81);
@@ -1599,7 +1586,7 @@ test('collaborative family quota reconciliation: verified members sync shared po
   assert.equal(board1.masterSubscriptionQuota.gemini.fiveHourPct, 74);
   assert.equal(board1.masterSubscriptionQuota.gemini.weeklyPct, 81);
   assert.equal(board1.masterSubscriptionQuota.contributorCount, 2);
-  assert.equal(board1.masterSubscriptionQuota.accountLabel, 'xyy4718@gmail.com');
+  assert.equal(board1.masterSubscriptionQuota.accountLabel, 'xy***@gmail.com');
   const lkjRow = board1.members.find((m) => m.name === 'lkj');
   const bobRow = board1.members.find((m) => m.name === 'bob');
   assert.equal(lkjRow.subscriptionQuota.gemini.fiveHourPct, 74);
@@ -2036,6 +2023,8 @@ test('dashboard UI renders valid inline script, defined CSS tokens, and no unnec
   assert.match(scriptMatch[1], /cache:\s*'no-store'/, 'board polling should disable browser cache');
   assert.match(scriptMatch[1], /boardInFlight/, 'silent auto-refresh must guard against overlapping in-flight fetches');
   assert.doesNotMatch(scriptMatch[1], /autoRefreshTimer\s*=\s*setInterval/, 'auto-refresh must use chained setTimeout rather than overlapping setInterval');
+  assert.match(html, /class="settings-modal is-locked"/, 'admin modal must default to locked state with sidebar hidden');
+  assert.match(html, /\.settings-modal\.is-locked\s+\.settings-sidebar\s*\{\s*display:\s*none;/, 'locked admin modal must hide the left sidebar');
 });
 
 test('quota sync hardening: stale/partial upsert guard, fresh equal-% confirmation clears stale, 5h & cross-member alerts, ghost-drop detection, anti-tamper dedup, and webhook response verification', async () => {
@@ -2505,4 +2494,27 @@ test('quota sync hardening: stale/partial upsert guard, fresh equal-% confirmati
   );
 
   db.close();
+});
+
+test('credits reconciliation includes the latest snapshot hour and excludes the following hour', async (t) => {
+  const { ensureSchema, DEFAULT_SETTINGS } = await import('../packages/server-core/src/schema.mjs');
+  const { computeCreditsReconciliation } = await import('../packages/server-core/src/stats.mjs');
+  const db = createSqliteAdapter(':memory:');
+  t.after(() => db.close());
+  await ensureSchema(db);
+  const hour = Date.UTC(2026, 10, 30, 9);
+  const minute = 60_000;
+  await db.run('INSERT INTO credit_snapshots (id, balance, recorded_at) VALUES (?, ?, ?), (?, ?, ?)',
+    ['first', 1000, hour + 15 * minute, 'last', 900, hour + 90 * minute]);
+  const add = (offset) => db.run(`INSERT INTO usage_buckets (member_id, device_id, bucket_hour_ms, source, model, input_tokens, steps, updated_at)
+      VALUES ('m', 'd', ?, 'cli', 'Claude Sonnet 4.6', 1000000, 5, ?)`, [hour + offset * minute, hour]);
+  const reconcile = () => computeCreditsReconciliation(db, [], DEFAULT_SETTINGS);
+  await add(120); // 11:00 belongs to the next window.
+  const outside = await reconcile();
+  assert.equal(outside.reportedSteps, 0);
+  assert.equal(outside.unattributedWarning, true);
+  await add(60); // The 10:30 snapshot includes the 10:00 bucket.
+  const inside = await reconcile();
+  assert.equal(inside.reportedSteps, 5);
+  assert.equal(inside.unattributedWarning, false);
 });

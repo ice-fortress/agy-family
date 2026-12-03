@@ -1787,6 +1787,28 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     display: flex;
     overflow: hidden;
   }
+  .settings-modal.is-locked {
+    width: min(460px, 94vw);
+    height: auto;
+    max-height: 90vh;
+  }
+  .settings-modal.is-locked .settings-sidebar {
+    display: none;
+  }
+  .settings-modal.is-locked #adminAuthBox {
+    padding: 24px 26px 26px;
+  }
+  .settings-modal.is-locked .admin-auth-card {
+    margin: 0;
+    max-width: none;
+  }
+  .settings-modal.is-locked .admin-loading-box {
+    min-height: 176px;
+  }
+  .admin-auth-card {
+    max-width: 400px;
+    margin: 48px auto;
+  }
   .settings-sidebar {
     width: 210px;
     background: var(--canvas);
@@ -2385,6 +2407,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     .telemetry-col { grid-template-rows: auto auto; }
     .detail-grid { grid-template-columns: 1fr; }
     .settings-modal { flex-direction: column; height: 90vh; }
+    .settings-modal.is-locked { height: auto; }
     .settings-sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--hairline); padding: 10px 12px; gap: 8px; }
     .sidebar-nav { flex-direction: row; overflow-x: auto; }
     .sidebar-nav button { width: auto; white-space: nowrap; }
@@ -2407,7 +2430,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.29 · 点击查看更新方式">v0.6.29</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.30 · 点击查看更新方式">v0.6.30</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2603,7 +2626,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono" id="footerVersion">agy-family v0.6.29 · MIT</span>
+    <span class="mono" id="footerVersion">agy-family v0.6.30 · MIT</span>
   </footer>
 </main>
 
@@ -2620,8 +2643,8 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
 <!-- Cursor Settings-Style 2-Pane Family Manager Modal -->
 <div class="overlay" id="adminOverlay">
-  <div class="settings-modal">
-    <aside class="settings-sidebar">
+  <div class="settings-modal is-locked" id="adminModal">
+    <aside class="settings-sidebar" id="adminSidebar">
       <div>
         <div class="sidebar-head">
           <div class="sidebar-title" data-i18n="adminPanel">家庭组管理</div>
@@ -2637,7 +2660,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.29</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.30</div>
       </div>
     </aside>
 
@@ -2648,7 +2671,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
 
       <div id="adminAuthBox" class="settings-body">
-        <div style="max-width:400px;margin:48px auto">
+        <div class="admin-auth-card">
           <div style="font-size:15px;font-weight:600;margin-bottom:6px" data-i18n="unlockHead">解锁家庭组管理控制台</div>
           <div style="font-size:12.5px;color:var(--muted);margin-bottom:14px" data-i18n="adminKeyLbl">输入部署时生成的管理员密钥 (AGY_FAMILY_ADMIN_KEY)</div>
           <div class="field">
@@ -2761,15 +2784,15 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
             <div class="field">
               <label data-i18n="maskEmailLbl">页面邮箱显示</label>
               <select id="setMaskEmail">
-                <option value="false">默认公开完整邮箱（成员可见）</option>
-                <option value="true">开启脱敏遮挡（如 xy***@gmail.com）</option>
+                <option value="true">默认脱敏（如 xy***@gmail.com）</option>
+                <option value="false">向看板访问者显示完整邮箱</option>
               </select>
             </div>
             <div class="field">
               <label data-i18n="maskIpLbl">页面 IP 显示</label>
               <select id="setMaskIp">
-                <option value="false">默认公开完整 IP（成员可见）</option>
-                <option value="true">开启脱敏遮挡（如 104.233.*.*）</option>
+                <option value="true">默认脱敏（如 104.233.*.*）</option>
+                <option value="false">向看板访问者显示完整 IP</option>
               </select>
             </div>
           </div>
@@ -3237,12 +3260,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.29');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.30');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.29';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.30';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3259,7 +3282,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.29').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.30').replace(/^v/i, '').trim();
   const upgradeCmd = 'npm i -g agy-family@latest && agy-family hook on && agy-family sync';
   if (lang === 'zh') {
     el.innerHTML =
@@ -3458,6 +3481,7 @@ async function fetchBoard(opts) {
   try {
     const res = await fetch('/api/board?' + qs.toString(), {
       headers: viewHeaders(),
+      redirect: 'error',
       credentials: 'same-origin',
       cache: 'no-store',
       ...(ctrl ? { signal: ctrl.signal } : {}),
@@ -3510,6 +3534,7 @@ async function fetchBoard(opts) {
             const r = await fetch('/api/auth/admin-session', {
               method: 'POST',
               credentials: 'same-origin',
+              redirect: 'error',
               headers: { 'Content-Type': 'application/json', 'X-Admin-Key': keyVal, 'X-Requested-With': 'agy-family' },
               body: '{}',
             });
@@ -3769,7 +3794,7 @@ async function loadMemberDetail(memberId, opts) {
   }
   const qs = buildBoardQueryParams(false);
   try {
-    const res = await fetch('/api/board/member/' + encodeURIComponent(memberId) + '?' + qs.toString(), { headers: viewHeaders(), credentials: 'same-origin' });
+    const res = await fetch('/api/board/member/' + encodeURIComponent(memberId) + '?' + qs.toString(), { headers: viewHeaders(), credentials: 'same-origin', redirect: 'error' });
     if (seq !== detailReqSeq) return;
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const d = await res.json();
@@ -4615,6 +4640,7 @@ async function adminReq(path, opts = {}) {
   const res = await fetch(path, {
     credentials: 'same-origin',
     ...opts,
+    redirect: 'error',
     headers: hdrs,
   });
   const json = await res.json().catch(() => ({}));
@@ -4672,6 +4698,17 @@ function showInvite(uri, name) {
   );
 }
 
+function setAdminUnlockedState(unlocked) {
+  const modal = document.getElementById('adminModal');
+  if (modal) modal.classList.toggle('is-locked', !unlocked);
+  const authBox = document.getElementById('adminAuthBox');
+  const contentBox = document.getElementById('adminContent');
+  const lockBtn = document.getElementById('adminLockBtn');
+  if (authBox) authBox.style.display = unlocked ? 'none' : 'block';
+  if (contentBox) contentBox.style.display = unlocked ? 'block' : 'none';
+  if (lockBtn) lockBtn.style.display = unlocked ? 'inline-flex' : 'none';
+}
+
 async function loadAdmin() {
   const authBox = document.getElementById('adminAuthBox');
   const contentBox = document.getElementById('adminContent');
@@ -4688,13 +4725,11 @@ async function loadAdmin() {
     data = await adminReq('/api/admin/overview');
   } catch (err) {
     if (loadBox) loadBox.classList.remove('show');
-    if (showLoader && authBox) authBox.style.display = 'block';
+    if (showLoader) setAdminUnlockedState(false);
     throw err;
   }
   if (loadBox) loadBox.classList.remove('show');
-  document.getElementById('adminAuthBox').style.display = 'none';
-  document.getElementById('adminContent').style.display = 'block';
-  document.getElementById('adminLockBtn').style.display = 'inline-flex';
+  setAdminUnlockedState(true);
   updateAdminHeaderTitle();
 
   document.getElementById('setBoardTitle').value = data.settings.boardTitle || '';
@@ -5979,7 +6014,7 @@ document.getElementById('exportCsvBtn').addEventListener('click', async () => {
   await withBtnLoading(btn, async () => {
     const qs = buildBoardQueryParams(true);
     try {
-      const res = await fetch('/api/board/export.csv?' + qs.toString(), { headers: viewHeaders(), credentials: 'same-origin' });
+      const res = await fetch('/api/board/export.csv?' + qs.toString(), { headers: viewHeaders(), credentials: 'same-origin', redirect: 'error' });
       if (!res.ok) return;
       const blob = await res.blob();
       const objUrl = URL.createObjectURL(blob);
@@ -6022,12 +6057,18 @@ document.getElementById('themeBtn').addEventListener('click', () => {
 });
 document.getElementById('adminBtn').addEventListener('click', () => {
   document.getElementById('adminOverlay').classList.add('open');
-  updateAdminHeaderTitle();
   if (hasAdminAuth()) {
+    updateAdminHeaderTitle();
     loadAdmin().catch(() => {
       adminKey = '';
       isAdminSession = false;
+      setAdminUnlockedState(false);
+      updateAdminHeaderTitle();
     });
+  } else {
+    setAdminUnlockedState(false);
+    updateAdminHeaderTitle();
+    setTimeout(() => document.getElementById('adminKeyInput')?.focus(), 30);
   }
 });
 document.getElementById('closeAdmin').addEventListener('click', () => {
@@ -6048,11 +6089,10 @@ document.getElementById('adminLockBtn').addEventListener('click', async () => {
     location.reload();
     return;
   }
-  document.getElementById('adminContent').style.display = 'none';
-  document.getElementById('adminAuthBox').style.display = 'block';
-  document.getElementById('adminLockBtn').style.display = 'none';
+  setAdminUnlockedState(false);
   document.getElementById('adminKeyInput').value = '';
   updateAdminHeaderTitle();
+  setTimeout(() => document.getElementById('adminKeyInput')?.focus(), 30);
 });
 document.getElementById('adminLoginBtn').addEventListener('click', async () => {
   const btn = document.getElementById('adminLoginBtn');

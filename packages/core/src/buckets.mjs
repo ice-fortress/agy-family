@@ -6,13 +6,15 @@ import { estimateUsageUsd } from './pricing.mjs';
 
 export const HOUR_MS = 60 * 60 * 1000;
 export const DEFAULT_LOOKBACK_DAYS = 31;
+export const MAX_BUCKETS_PER_SYNC = 1000;
 
 export function toHourBucketMs(ts) {
   return Math.floor(Number(ts) / HOUR_MS) * HOUR_MS;
 }
 
 export function aggregateHourlyBuckets(entries, { sinceMs = null, now = Date.now() } = {}) {
-  const minTs = sinceMs !== null ? Number(sinceMs) : now - DEFAULT_LOOKBACK_DAYS * 24 * HOUR_MS;
+  // Keep the oldest hour intact until the whole bucket ages out of the window.
+  const minTs = toHourBucketMs(sinceMs ?? now - DEFAULT_LOOKBACK_DAYS * 24 * HOUR_MS);
   const maxTs = now + 24 * HOUR_MS;
   const map = new Map();
 

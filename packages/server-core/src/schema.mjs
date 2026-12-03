@@ -118,6 +118,12 @@ export const SCHEMA_STATEMENTS = Object.freeze([
     updated_at INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_subscription_quotas_updated ON subscription_quotas (updated_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS auth_failures (
+    bucket TEXT PRIMARY KEY,
+    failures INTEGER NOT NULL,
+    last_failure_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_auth_failures_time ON auth_failures (last_failure_at)`,
   `CREATE TABLE IF NOT EXISTS web_tickets (
     ticket_hash TEXT PRIMARY KEY,
     member_id TEXT,
@@ -159,8 +165,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   webhookType: 'auto',
   boardAccessMode: 'public',
   boardViewKey: '',
-  maskPublicEmail: false,
-  maskPublicIp: false,
+  maskPublicEmail: true,
+  maskPublicIp: true,
 });
 
 export async function ensureSchema(db) {

@@ -7,7 +7,7 @@ services:
     ports:
       - "${PORT:-8787}:8787"
     environment:
-      AGY_FAMILY_ADMIN_KEY: "${AGY_FAMILY_ADMIN_KEY:-change-me-strong-admin-key}"
+      AGY_FAMILY_ADMIN_KEY: "${AGY_FAMILY_ADMIN_KEY:?Set a random admin key in .env before starting the board}"
       BOARD_TITLE: "${BOARD_TITLE:-Antigravity Family Board}"
       PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-}"
       BOARD_VIEW_KEY: "${BOARD_VIEW_KEY:-}"

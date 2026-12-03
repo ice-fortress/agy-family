@@ -19,9 +19,9 @@ Google One (AI Pro / AI Ultra) family groups (1 family manager + up to 5 family 
 
 `agy-family` solves this with an open-source, self-hosted, zero-privacy-leak architecture:
 1. **Single Zero-Dependency CLI (`agy-family`) Covering Both Desktop IDE & CLI**: Members paste a single `npm i -g agy-family && agy-family join "agyfam://join?..."` command on Windows, macOS, or Linux — syncing both **Antigravity Desktop IDE** and **`agy` CLI** usage automatically after each turn (via the `Stop` hook) and registering the zero-token `/family` slash command everywhere.
-2. **Auditable Privacy Guarantee + Live SQLite WAL Scanning**: Clients scan local `conversations/*.db` **plus active `.db-wal` transaction frames** strictly read-only, extracting **only numeric step metadata** (hour bucket, source, model, token counts, reference USD estimate). **Prompts, replies, file paths, session IDs, Google credentials, and OAuth secrets never leave the device.** To sync your own 5h/weekly subscription quota, the client reads Antigravity's existing Google credential on-device (OS keychain / Windows Credential Manager, or the `~/.gemini` fallback token file) and refreshes the access token with Antigravity's bundled installed-app OAuth client secret before calling the official Cloud Code quota endpoints — **only the resulting quota percentages are uploaded; the token and client secret stay on your machine.** Members can inspect the exact raw JSON payload anytime via `agy-family audit` or `/family audit`.
+2. **Auditable Privacy Guarantee + Live SQLite WAL Scanning**: Clients scan local `conversations/*.db` **plus active `.db-wal` transaction frames** strictly read-only, extracting **only numeric step metadata** (hour bucket, source, model, token counts, reference USD estimate). **Prompts, replies, file paths, session IDs, and Google credentials are never sent to the family board.** To sync your own 5h/weekly subscription quota, the client reads Antigravity's existing Google credential on-device (OS keychain / Windows Credential Manager, or the `~/.gemini` fallback token file) and refreshes the access token with Antigravity's bundled installed-app OAuth client secret before calling the official Cloud Code quota endpoints — **the board receives quota percentages, reset times, plan and account metadata. Google credentials are used only with Google.** Members can inspect the exact raw JSON payload anytime via `agy-family audit` or `/family audit`.
 3. **Percentage-First Fair-Use Board + `/family` Zero-Token Command + CSV Settlement**: Evaluates members primarily by **usage percentage (`%`) vs. allocated family quota share (`%`)** (auto-equal split by default, or custom per-member `%`, plus optional monthly AI Pro `1,000` / AI Ultra `25,000` Credits pool progress), with API-equivalent USD (`$`) shown quietly as secondary reference; includes a zero-token `/family` slash command in both Antigravity IDE & `agy` CLI, expandable 7-day trends & cache hit efficiency, 1-click UTF-8 CSV export, and deduped Webhook alerts (Feishu, DingTalk, WeCom, Telegram, Discord, or Generic JSON).
-4. **Anti-Tamper Guardrails, Optional SHA-256 Family Email Binding & Shared AI Credits Reconciliation**: Optionally bind each member's Google Family email (**stored only as SHA-256 hash** — plaintext emails never leave the client or appear on `/api/board`) so switching to a personal/work Google account automatically excludes non-family deltas (`非家庭组号 · 免计`); enforces a server-side **monotonic high-water mark (`MAX()`)**, tracks zero-PII local odometers (`dbFiles`, `allTimeSteps`, `allTimeTokens`), runs a **6-hour Cron offline check**, and flags **Unattributed Shared Credits Drops** alongside **offline**, **non-family paused**, and **Ghost Online** members.
+4. **Anti-Tamper Guardrails, Optional SHA-256 Family Email Binding & Shared AI Credits Reconciliation**: Optionally bind each member's Google Family email (matched using a SHA-256 fingerprint) so switching to a personal/work Google account automatically excludes non-family deltas (`非家庭组号 · 免计`); enforces a server-side **monotonic high-water mark (`MAX()`)**, tracks zero-PII local odometers (`dbFiles`, `allTimeSteps`, `allTimeTokens`), runs a **6-hour Cron offline check**, and flags **Unattributed Shared Credits Drops** alongside **offline**, **non-family paused**, and **Ghost Online** members. The board stores the email address entered by the manager and the IP address seen during device sync. Board responses mask both by default. The manager can enable full display for either field.
 5. **Free-Tier-Friendly Dual Self-Hosting**: Clients perform **delta-bucket sync** (`--full` optional), paired with **Cloudflare D1 `batch()` / SQLite transactional writes** and per-isolate schema caching — cutting Cloudflare D1 writes by **98%+** while running identically on **Cloudflare Workers + D1** or **Docker Compose (Node 22 + built-in SQLite)**.
 
 ---
@@ -102,9 +102,11 @@ The script generates a strong random `AGY_FAMILY_ADMIN_KEY`, writes `~/agy-famil
 Or run directly with a single `docker run`:
 
 ```sh
+# Generate an admin key and save its value in your password manager.
+export AGY_FAMILY_ADMIN_KEY="$(openssl rand -hex 32)"
 docker run -d --name agy-family --restart unless-stopped \
   -p 8787:8787 \
-  -e AGY_FAMILY_ADMIN_KEY="replace-with-strong-secret" \
+  -e AGY_FAMILY_ADMIN_KEY \
   -e BOARD_TITLE="Antigravity Family Board" \
   -v agy_family_data:/data \
   ghcr.io/xy-tuoren/agy-family:latest
@@ -115,8 +117,8 @@ Open your Board URL, click **Manager**, unlock with `AGY_FAMILY_ADMIN_KEY`, crea
 ### Quick Local Run
 
 ```sh
-AGY_FAMILY_ADMIN_KEY=my-secret npm run serve
-# Open http://127.0.0.1:8787
+HOST=127.0.0.1 npm run serve
+# Open http://127.0.0.1:8787. With no configured admin key, the server prints a temporary one.
 ```
 
 ---

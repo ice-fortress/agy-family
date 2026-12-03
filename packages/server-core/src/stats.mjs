@@ -176,7 +176,7 @@ export function maskEmailDisplay(rawEmail) {
   return `${local.slice(0, 2)}***@${domain}`;
 }
 
-export function formatBoardEmail(emailAddress, emailHint, maskEmail = false) {
+export function formatBoardEmail(emailAddress, emailHint, maskEmail = true) {
   const full = String(emailAddress || '').trim();
   const hint = String(emailHint || '').trim();
   if (maskEmail) {
@@ -185,7 +185,7 @@ export function formatBoardEmail(emailAddress, emailHint, maskEmail = false) {
   return full || hint || '';
 }
 
-export function formatBoardIp(rawIp, maskIp = false) {
+export function formatBoardIp(rawIp, maskIp = true) {
   const s = String(rawIp || '').trim();
   if (!s) return '';
   if (maskIp) return maskIpAddress(s);
@@ -1364,7 +1364,7 @@ export async function computeCreditsReconciliation(db, members, settings, cycleI
   const winStartHour = Math.floor(previous.recorded_at / HOUR_MS) * HOUR_MS;
   const winEndHour = Math.floor(latest.recorded_at / HOUR_MS) * HOUR_MS + HOUR_MS;
   const rawWinBuckets = await db.all(
-    'SELECT member_id, model, input_tokens, output_tokens, cache_read_tokens, steps, est_usd FROM usage_buckets WHERE bucket_hour_ms >= ? AND bucket_hour_ms <= ?',
+    'SELECT member_id, model, input_tokens, output_tokens, cache_read_tokens, steps, est_usd FROM usage_buckets WHERE bucket_hour_ms >= ? AND bucket_hour_ms < ?',
     [winStartHour, winEndHour],
   );
 

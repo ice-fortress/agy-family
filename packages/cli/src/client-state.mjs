@@ -116,7 +116,7 @@ export async function pushClientSync({ cfg, payload, nextSyncedHashes, home, fet
   });
   return {
     ...result,
-    usageSyncComplete: Boolean(payload.usageThroughAt && !result.pausedByAccountMismatch && !result.integrityBlocked &&
+    usageSyncComplete: Boolean(payload.usageThroughAt && !result.integrityBlocked &&
       result.acceptedBuckets === payload.buckets.length &&
       (result.usageThroughAt === undefined || result.usageThroughAt !== null)),
   };

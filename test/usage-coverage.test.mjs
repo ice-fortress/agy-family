@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { hashEmailSha256 } from '../packages/core/src/index.mjs';
 import { buildSyncPayload, pushSyncPayload } from '../packages/core/src/sync.mjs';
 import { formatPendingWindow } from '../packages/core/src/quota-display.mjs';
 import { clientConfigDir, pushClientSync, readJsonSafe } from '../packages/cli/src/client-state.mjs';
@@ -103,16 +104,18 @@ test('two members: an offline final turn within the interval is recovered, count
   assert.match(formatPendingWindow(window), /80% → 72%（下降 8 个百分点）/);
   assert.equal(pending.summary.totalSteps, 2);
   assert.equal(pending.summary.totalTokens, 7000);
-  assert.ok(pending.members.every((m) => m.quotaStatus === 'pending' && m.quotaUsedPct === null));
+  // Provisional estimates remain visible on the board while awaiting Bob's offline device to drain.
+  assert.ok(pending.members.every((m) => m.quotaProvisional === true && m.quotaUsedPct !== null));
   const device = pending.members.find((m) => m.id === bob.member.id).recentDevices[0];
   assert.equal(device.usageThroughAt, firstAt);
   assert.equal(device.lastSeenAt, clock);
   const pendingDetail = await (await fetchBoard(origin + '/api/board/member/' + alice.member.id)).json();
-  assert.equal(pendingDetail.quota.subscription.gemini.status, 'pending');
+  assert.equal(pendingDetail.quota.subscription.gemini.provisional, true);
+  assert.notEqual(pendingDetail.quota.subscription.gemini.quotaUsedPct, null);
   const alerts = () => db.all("SELECT kind FROM alert_log WHERE kind='quota.subscription.over'");
   assert.equal((await alerts()).length, 0);
   const slash = await handlePreInvocation({ lastUserInput: '/family', invocationNum: 0 }, { home, fetchFn: fetchBoard });
-  assert.match(slash.injectSteps[0].systemMessage.metadata.user_markdown, /家庭额度待核对.*8 个百分点/);
+  assert.match(slash.injectSteps[0].systemMessage.metadata.user_markdown, /待核对.*8 个百分点/);
 
   await drain();
   const done = await board();
@@ -163,4 +166,92 @@ test('coverage is sent only on the final batch and withheld after a partial ackn
     } });
   }
   assert.deepEqual(calls, [undefined, undefined, undefined, at]);
+});
+
+test('non-family mismatch syncs and retired devices do not stall family coverage; empty unattributed drops remain pending', async (t) => {
+  const home = profile(t);
+  const db = createSqliteAdapter(':memory:');
+  t.after(() => db.close());
+  let clock = Date.UTC(2026, 8, 20, 12, 0);
+  const weeklyReset = clock + 4 * 24 * hour;
+  const app = createApp({ db, nowFn: () => clock, adminKey: 'test', fetchFn: async () => Response.json({ code: 0 }) });
+  const fetchBoard = (url, init) => app(new Request(url, init));
+  const admin = async (path, method, body) => (await fetchBoard(origin + '/api/admin/' + path, { method,
+    headers: { 'X-Admin-Key': 'test', 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })).json();
+  const board = async () => (await fetchBoard(origin + '/api/board')).json();
+
+  const alice = await admin('members', 'POST', { name: 'Alice', role: 'manager', email: 'alice@gmail.com', quotaPct: 50 });
+  const bob = await admin('members', 'POST', { name: 'Bob', email: 'bob@gmail.com', quotaPct: 50 });
+  const aliceHash = hashEmailSha256('alice@gmail.com');
+  const bobHash = hashEmailSha256('bob@gmail.com');
+
+  // 1. Master syncs a dropped Claude weekly pool with zero reported Claude usage -> truly unattributed -> pending!
+  await pushSyncPayload({
+    url: origin, token: alice.token, fetchFn: fetchBoard,
+    payload: {
+      deviceId: 'alice_mac',
+      account: { emailHash: aliceHash, source: 'cli-token' },
+      ...scanFields(clock),
+      subscriptionQuota: {
+        emailHash: aliceHash,
+        observedAt: clock,
+        buckets: {
+          '3p-weekly': { remainingFraction: 0.7, resetTime: new Date(weeklyReset).toISOString() },
+          'gemini-weekly': { remainingFraction: 0.8, resetTime: new Date(weeklyReset).toISOString() },
+        },
+      },
+      buckets: [{ hourMs: clock, source: 'cli', model: 'Gemini 4 Neon', inputTokens: 10000, steps: 2 }],
+    },
+  });
+  const emptyPoolBoard = await board();
+  const aliceRowEmpty = emptyPoolBoard.members.find((m) => m.id === alice.member.id);
+  // Gemini pool HAS usage -> estimated (not null); Claude pool has ZERO usage despite 30% drop -> status='pending'
+  assert.equal(aliceRowEmpty.subscriptionUsage.gemini.quotaUsedPct, 40);
+  assert.equal(aliceRowEmpty.subscriptionUsage.gemini.provisional, true);
+  assert.equal(aliceRowEmpty.subscriptionUsage.thirdParty.status, 'pending');
+  assert.equal(aliceRowEmpty.subscriptionUsage.thirdParty.memberPoolPct, null);
+
+  // 2. Bob has a retired old laptop from 15 days ago in member_devices, plus his active Mac currently on a non-family account (mismatch)
+  const retiredAt = clock - 15 * 24 * hour;
+  await db.run(
+    `INSERT INTO member_devices (member_id, device_id, platform, client_kind, client_version, first_seen_at, last_seen_at)
+     VALUES (?, ?, 'Windows', 'cli', '0.6.40', ?, ?)`,
+    [bob.member.id, 'bob_retired_pc', retiredAt, retiredAt],
+  );
+
+  // Build Bob's mismatch payload via buildSyncPayload + pushClientSync -> usageThroughAt should be sent & accepted!
+  const bobCfg = { url: origin, token: bob.token, memberId: bob.member.id, deviceId: 'bob_active_mac', expectedEmailHash: bobHash };
+  const dir = join(home, 'bob-conv');
+  mkdirSync(dir);
+  const bobScan = await buildSyncPayload({
+    deviceId: bobCfg.deviceId,
+    home,
+    roots: [{ dir, source: 'cli' }],
+    expectedEmailHash: bobHash,
+    activeEmailHash: 'b'.repeat(64), // non-family personal account
+    refreshPersonalQuota: false,
+    now: clock,
+  });
+  assert.equal(bobScan.payload.account.status, 'mismatch');
+  assert.equal(bobScan.payload.odometer, null);
+  assert.equal(bobScan.payload.usageThroughAt, clock);
+
+  const bobPush = await pushClientSync({ home, cfg: bobCfg, ...bobScan, fetchFn: fetchBoard });
+  assert.equal(bobPush.pausedByAccountMismatch, true);
+  assert.equal(bobPush.usageThroughAt, clock);
+  assert.equal(bobPush.usageSyncComplete, true, 'mismatch sync with complete scan must finish cleanly without infinite retries');
+
+  // 3. Family gemini-weekly coverage is now 2/2 (ready, not provisional) despite Bob being on mismatch & having a retired PC!
+  const coveredBoard = await board();
+  const gemWin = coveredBoard.summary.quotaWindows.find((w) => w.pool === 'gemini-weekly');
+  assert.equal(gemWin.coveredMembers, 2);
+  assert.equal(gemWin.status, 'ready');
+  const aliceAfter = coveredBoard.members.find((m) => m.id === alice.member.id);
+  assert.equal(aliceAfter.subscriptionUsage.gemini.provisional, false);
+  assert.equal(aliceAfter.subscriptionUsage.gemini.memberPoolPct, 20);
+
+  // 4. Admin auditDiagnostics still accurately flags Bob as mismatch (never overwritten to generic pending)
+  const ov = await admin('overview', 'GET');
+  const bobDiag = ov.auditDiagnostics.members.find((m) => m.id === bob.member.id);
+  assert.equal(bobDiag.status, 'mismatch');
 });

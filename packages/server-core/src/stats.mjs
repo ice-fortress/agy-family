@@ -820,8 +820,8 @@ export function computeSubscriptionQuotaAllocation({
     classify: (model) => classifyQuotaPoolForModel(normalizeModelName(model)) });
   const quotaWindows = Object.values(windows).map((w) => w.info);
   const active = members.length > 0 && quotaWindows.length > 0;
-  const waitingForDevices = quotaWindows.some((w) => w.reason === 'coverage');
   const weekly = ['gemini-weekly', '3p-weekly'].map((key) => windows[key]?.info).filter(Boolean);
+  const weeklyWaitingForDevices = weekly.some((w) => w.reason === 'coverage');
   const primary = [...weekly].sort((a, b) => a.remainingPct - b.remainingPct || a.resetAt - b.resetAt)[0];
   const poolSummary = (info) => info ? { ...info, available: true, consumedPct: roundPct(100 - info.remainingPct),
     resetInMs: info.resetAt ? Math.max(0, info.resetAt - now) : null } : { available: false };
@@ -834,25 +834,33 @@ export function computeSubscriptionQuotaAllocation({
       const { info, usage } = w;
       const consumed = roundPct(100 - info.remainingPct);
       const basis = info.tokens > 0 ? 'tokens' : 'steps';
-      const pending = consumed > 0 && (waitingForDevices || info.status === 'pending');
-      const weight = info[basis] > 0 ? (usage.get(m.id)?.[basis] || 0) / info[basis] : 0;
-      const memberPoolPct = pending ? null : roundPct(consumed * weight);
-      const quotaUsedPct = pending ? null : roundPct(memberPoolPct / quota * 100);
-      const status = pending ? 'pending' : quotaUsedPct >= 100 ? 'over' : quotaUsedPct >= (Number(settings.warnPct) || 80) ? 'warn' : 'ok';
+      const hasUsage = info[basis] > 0;
+      const unattributedEmpty = consumed > 0 && !hasUsage;
+      const provisional = Boolean(consumed > 0 && info.status === 'pending');
+      const weight = hasUsage ? (usage.get(m.id)?.[basis] || 0) / info[basis] : 0;
+      const memberPoolPct = unattributedEmpty ? null : roundPct(consumed * weight);
+      const quotaUsedPct = unattributedEmpty ? null : roundPct((memberPoolPct / quota) * 100);
+      const status = unattributedEmpty
+        ? 'pending'
+        : quotaUsedPct >= 100
+          ? 'over'
+          : quotaUsedPct >= (Number(settings.warnPct) || 80)
+            ? 'warn'
+            : 'ok';
       return { available: true, poolKey, poolRemainingPct: info.remainingPct, poolConsumedPct: consumed,
         cycleStartMs: info.cycleStartMs, resetAt: info.resetAt, resetInMs: info.resetAt ? Math.max(0, info.resetAt - now) : null,
-        memberPoolPct, quotaUsedPct, status, basis };
+        memberPoolPct, quotaUsedPct, status, provisional, basis };
     };
     const gemini = evaluatePool('gemini', 'gemini-weekly');
     const thirdParty = evaluatePool('thirdParty', '3p-weekly');
-    const ranked = [gemini, thirdParty].filter((p) => p.available).sort((a, b) => b.quotaUsedPct - a.quotaUsedPct);
-    // If a fully covered pool crosses a threshold it can be reported, even when
-    // a different pool has no matching model usage. Missing device data takes precedence.
+    const ranked = [gemini, thirdParty].filter((p) => p.available).sort((a, b) => (b.quotaUsedPct ?? -1) - (a.quotaUsedPct ?? -1));
     const limiting = ranked.find((p) => p.status === 'over' || p.status === 'warn') || ranked.find((p) => p.status === 'pending') || ranked[0];
-    const pending = !limiting || limiting.status === 'pending' || waitingForDevices;
+    const isPending = !limiting || limiting.status === 'pending';
+    const isProvisional = Boolean(isPending || limiting?.provisional || weeklyWaitingForDevices);
     byMemberId.set(m.id, { gemini, thirdParty, limitingPool: limiting?.poolKey ?? null,
-      poolUsedPct: pending ? null : limiting.memberPoolPct, quotaUsedPct: pending ? null : limiting.quotaUsedPct,
-      quotaStatus: pending ? 'pending' : limiting.status, resetAt: limiting?.resetAt ?? null, resetInMs: limiting?.resetInMs ?? null });
+      poolUsedPct: isPending ? null : limiting.memberPoolPct, quotaUsedPct: isPending ? null : limiting.quotaUsedPct,
+      quotaStatus: isPending ? 'pending' : limiting.status, provisional: isProvisional,
+      resetAt: limiting?.resetAt ?? null, resetInMs: limiting?.resetInMs ?? null });
   }
   return { active, quotaWindows, pools: { gemini: poolSummary(windows['gemini-weekly']?.info), thirdParty: poolSummary(windows['3p-weekly']?.info) },
     primaryResetAt: primary?.resetAt ?? null, primaryResetInMs: primary?.resetAt ? Math.max(0, primary.resetAt - now) : null,
@@ -1801,8 +1809,9 @@ export async function buildBoardPayload(
       poolUsedPct: effectivePoolUsedPct,
       quotaUsedPct: effectiveQuotaUsedPct,
       quotaStatus: effectiveQuotaStatus,
+      quotaProvisional: Boolean(subMember?.provisional),
       limitingQuotaPool: subMember ? subMember.limitingPool : null,
-      subscriptionUsage: subMember ? { gemini: subMember.gemini, thirdParty: subMember.thirdParty, limitingPool: subMember.limitingPool } : null,
+      subscriptionUsage: subMember ? { gemini: subMember.gemini, thirdParty: subMember.thirdParty, limitingPool: subMember.limitingPool, provisional: Boolean(subMember.provisional) } : null,
       usedCreditsEst: qEval.usedCreditsEst,
       quotaCredits: qEval.quotaCredits,
       capUsd,
@@ -1857,6 +1866,7 @@ export async function buildBoardPayload(
   const warnCapCount = members.filter((m) => m.capStatus === 'warn').length;
   const overQuotaCount = members.filter((m) => m.quotaStatus === 'over').length;
   const warnQuotaCount = members.filter((m) => m.quotaStatus === 'warn').length;
+  const pendingQuotaCount = members.filter((m) => m.quotaStatus === 'pending').length;
   const onlineCount = members.filter((m) => m.online).length;
   const activeUsedCount = members.filter((m) => m.usedUsd > 0).length;
   const isLowSampleRelative = quotaMode === 'relative' && (totalUsd < 5.0 || activeUsedCount <= 1);
@@ -2000,6 +2010,7 @@ export async function buildBoardPayload(
       isLowSampleRelative,
       warnQuotaCount,
       overQuotaCount,
+      pendingQuotaCount,
       warnCapCount,
       overCapCount,
       integrityFlags7d: (integrityRows || []).length,
@@ -2597,11 +2608,6 @@ export async function buildAdminAuditDiagnostics(
     evalPoolCoverage('gemini', 'Gemini 周池', 'Gemini Weekly', masterSubscriptionQuota.gemini, cycleGeminiUsd);
     evalPoolCoverage('thirdParty', 'Claude 周池', 'Claude Weekly', masterSubscriptionQuota.thirdParty, cycleThirdPartyUsd);
   }
-  const changes = masterSubscriptionQuota?.configured ? await db.all('SELECT * FROM quota_pool_changes') : [];
-  const diagnosticsWindows = assessQuotaWindows({ quota: masterSubscriptionQuota, changes,
-    members: activeMembers, devices: activeMembers.flatMap((m) => (m.devices || []).map((d) => ({ member_id: m.id, device_id: d.deviceId, through_at: d.usageThroughAt }))),
-    buckets: rows, classify: (model) => classifyQuotaPoolForModel(normalizeModelName(model)), now });
-  const attributionPending = Object.values(diagnosticsWindows).some((w) => w.info.status === 'pending');
   const hasAnyPoolDrop = pools.some((p) => p.consumedPct >= 10);
   const hasGapWarning = pools.some((p) => p.gapWarning);
 
@@ -2636,15 +2642,7 @@ export async function buildAdminAuditDiagnostics(
       statusLabelZh = `近 7 天 ${flags7d} 条风险`;
       statusLabelEn = `${flags7d} alert(s) 7d`;
     }
-    if (attributionPending) {
-      if (!flags7d) {
-        status = 'pending';
-        statusLabelZh = '家庭额度待核对';
-        statusLabelEn = 'Family attribution pending';
-        reasonZh = '用量和设备进度可在成员详情查看。';
-        reasonEn = 'See member details for reported usage and device coverage.';
-      }
-    } else if (isMismatch) {
+    if (isMismatch) {
       status = flags7d > 0 ? 'alert' : 'mismatch';
       riskScore += hasGapWarning ? 45 : 20;
       statusLabelZh = '切号暂停 (mismatch)';

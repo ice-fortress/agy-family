@@ -383,12 +383,21 @@ function formatStatusMarkdown(board, cfg) {
     : '';
   const summaryLine = `**家庭组总览**：在线 \`${numSafe(s.onlineCount)}/${numSafe(s.memberCount)}\`（上限 ${numSafe(s.maxMembers || 6)} 人） · 按百分比份额核算（折算参考 \`${fmtUsd(s.totalUsd)}\`）`;
 
+  const pendingNotices = (s.quotaWindows || [])
+    .filter((w) => w.status === 'pending' && (w.reason === 'no-matching-usage' || String(w.pool || '').endsWith('weekly')))
+    .map((w) => {
+      const hasUsage = (Number(w.tokens) || 0) > 0 || (Number(w.steps) || 0) > 0;
+      return w.reason === 'coverage' && hasUsage
+        ? `ℹ️ 额度估算中（待核对） · ${formatPendingWindow(w)}`
+        : `⚠️ 家庭额度待核对 · ${formatPendingWindow(w)}`;
+    });
+
   const lines = [
     `### ${sanitizeMdInline(board.boardTitle, 60) || 'Google 家庭组透明看板'} · ${periodLabel} *(0 tokens)*`,
     '',
     ...(masterLine ? [masterLine, ''] : []),
     summaryLine,
-    ...(s.quotaWindows || []).filter((w) => w.status === 'pending').map((w) => `家庭额度待核对 · ${formatPendingWindow(w)}`),
+    ...pendingNotices,
     '',
     '| 家庭成员 | 状态 | 分配份额与进度 | 已上报用量占比 | Tokens / 步数 |',
     '| :--- | :--- | :--- | ---: | ---: |',
@@ -749,7 +758,7 @@ async function uploadHeadless({ cfg, fullSync = false, home = homedir(), fetchFn
   const { payload, scan, nextSyncedHashes, nextAccountLedger } = await buildSyncPayload({
     deviceId,
     clientKind: 'cli',
-    clientVersion: '0.6.43',
+    clientVersion: '0.6.44',
     home,
     fileCache: cache,
     syncedHashes: prevHashes,

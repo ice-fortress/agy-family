@@ -2772,7 +2772,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.43 · 点击查看更新方式">v0.6.43</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.44 · 点击查看更新方式">v0.6.44</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2977,7 +2977,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     <span class="foot-right mono">
       <a class="foot-link" id="footerGithubLink" href="https://github.com/xy-tuoren/agy-family" target="_blank" rel="noopener noreferrer">GitHub</a>
       <span aria-hidden="true">·</span>
-      <span id="footerVersion">agy-family v0.6.43 · MIT</span>
+      <span id="footerVersion">agy-family v0.6.44 · MIT</span>
     </span>
   </footer>
 </main>
@@ -3012,7 +3012,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.43</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.44</div>
       </div>
     </aside>
 
@@ -3619,12 +3619,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.43');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.44');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.43';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.44';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3641,7 +3641,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.43').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.44').replace(/^v/i, '').trim();
   const upgradeCmd = 'agy-family update';
   if (lang === 'zh') {
     el.innerHTML =
@@ -4314,12 +4314,15 @@ async function loadMemberDetail(memberId, opts) {
         subLeft = lang === 'zh' ? '达个人限额 ' + relPct + '%' : relPct + '% of personal limit';
       }
       const resetTxt = cd ? (lang === 'zh' ? cd + ' 后重置' : 'resets in ' + cd) : '';
+      const provHint = poolObj.provisional
+        ? (lang === 'zh' ? ' · 含待同步设备' : ' · pending sync')
+        : '';
       return '<div>' +
         '<div class="detail-win-head" style="margin-bottom:2px">' +
           '<span style="color:var(--body)">' + esc(lbl) + '</span>' +
           '<span class="mono"><strong class="meter-pct ' + esc(st) + '">' + (lang === 'zh' ? '估算 ' : 'Est. ') + usedPool + '%</strong> <span style="color:var(--muted)">/ ' + quotaPct + '%</span></span>' +
         '</div>' +
-        '<div class="detail-win-sub mono"><span>' + esc(subLeft) + '</span>' + (resetTxt ? '<span>' + esc(resetTxt) + '</span>' : '') + '</div>' +
+        '<div class="detail-win-sub mono"><span>' + esc(subLeft + provHint) + '</span>' + (resetTxt ? '<span>' + esc(resetTxt) + '</span>' : '') + '</div>' +
         '<div class="meter-track"><div class="meter-fill ' + esc(st) + '" style="width:' + barPct + '%"></div></div>' +
       '</div>';
     };
@@ -4818,6 +4821,9 @@ function renderMemberRows(d) {
               : ' (' + (lang === 'zh' ? '达个人限额 ' : '') + (su.thirdParty.quotaUsedPct || 0) + '%)'),
         );
       }
+      if (m.quotaProvisional) {
+        tipLines.push(lang === 'zh' ? '部分成员设备尚未同步至最新观测，当前按已上报用量估算' : 'Estimated from currently reported usage; awaiting remaining device syncs');
+      }
       tipLines.push(lang === 'zh' ? '主号周额度重置后限额自动归零，历史用量保留' : 'Limits auto-reset with weekly quota; usage history is kept');
       meterTip = tipLines.join(' · ');
     } else if (isPoolMode) {
@@ -4980,11 +4986,17 @@ function renderBoard(d) {
   const isPoolMode = s.quotaMode === 'pool';
   const isSubMode = s.quotaMode === 'subscription';
   const maxSeats = d.rules.maxMembers || 6;
-  const pendingWindows = (s.quotaWindows || []).filter((w) => w.status === 'pending');
+  const allPendingWindows = (s.quotaWindows || []).filter((w) => w.status === 'pending');
+  const unattributedWindows = allPendingWindows.filter(
+    (w) => w.reason === 'no-matching-usage' || (String(w.pool || '').endsWith('weekly') && !(Number(w.tokens) > 0) && !(Number(w.steps) > 0)),
+  );
+  const weeklyCoveragePending = allPendingWindows.find(
+    (w) => String(w.pool || '').endsWith('weekly') && w.reason === 'coverage',
+  ) || null;
   const coverageBanner = document.getElementById('coverageBanner');
-  coverageBanner.className = pendingWindows.length ? 'callout show amber-box' : 'callout';
-  coverageBanner.textContent = pendingWindows.length ? (lang === 'zh' ? '家庭额度待核对　' : 'Family quota pending reconciliation · ') +
-    pendingWindows.map((w) => formatPendingWindow(w, lang)).join(' / ') : '';
+  coverageBanner.className = unattributedWindows.length ? 'callout show amber-box' : 'callout';
+  coverageBanner.textContent = unattributedWindows.length ? (lang === 'zh' ? '家庭额度待核对　' : 'Family quota pending reconciliation · ') +
+    unattributedWindows.map((w) => formatPendingWindow(w, lang)).join(' / ') : '';
 
   if (d.rules && Number.isFinite(Number(d.rules.timezoneOffsetMin))) {
     boardTzOffsetMin = Number(d.rules.timezoneOffsetMin);
@@ -5120,9 +5132,10 @@ function renderBoard(d) {
       ? (lang === 'zh' ? '早期样本 · 暂不预警' : 'Early sample')
       : (lang === 'zh' ? '当前窗口无消耗' : 'No usage yet');
   }
+  const pendingQuotaCnt = Number(s.pendingQuotaCount) || 0;
   document.getElementById('kpiSeatsBadge').textContent =
     (lang === 'zh' ? '在线 ' : 'Online ') + (s.onlineCount || 0) + '/' + (s.memberCount || 0) + ' (' + maxSeats + ')';
-  if (pendingWindows.length && !overCnt && !warnCnt) {
+  if (pendingQuotaCnt > 0 && pendingQuotaCnt >= (s.memberCount || 0) && !overCnt && !warnCnt) {
     quotaCls = 'ntag-warn';
     quotaText = lang === 'zh' ? '个人份额待核对' : 'Personal shares pending';
   }
@@ -5131,11 +5144,17 @@ function renderBoard(d) {
   const hasCustomQuota = (d.members || []).some((m) => !m.isAutoQuota);
   const equalShareLbl = s.memberCount > 0 ? (Math.round((100 / s.memberCount) * 10) / 10) + '%' : '100%';
   const hasOffline = (s.memberCount || 0) > (s.onlineCount || 0);
+  const covNote = weeklyCoveragePending
+    ? (lang === 'zh'
+        ? ' · ' + weeklyCoveragePending.coveredMembers + '/' + weeklyCoveragePending.memberCount + ' 已核对最新观测'
+        : ' · ' + weeklyCoveragePending.coveredMembers + '/' + weeklyCoveragePending.memberCount + ' synced')
+    : '';
   document.getElementById('kpiQuotaSub').textContent = isSubMode
     ? (hasCustomQuota
         ? (lang === 'zh' ? '按同模型池上报用量估算个人份额' : 'Estimates use reported usage in each pool')
         : (lang === 'zh' ? '按主号周额度自动均分 · ' + equalShareLbl + '/人' : 'Master weekly quota · ' + equalShareLbl + ' each')) +
-      (hasOffline ? (lang === 'zh' ? ' · 含离线成员' : ' · offline members') : '')
+      covNote +
+      (hasOffline && !covNote ? (lang === 'zh' ? ' · 含离线成员' : ' · offline members') : '')
     : isLowSample && !isPoolMode && s.totalUsd > 0
       ? (lang === 'zh' ? '总额达 $5 且多人活跃后启用份额预警' : 'Alerts activate once spend ≥ $5')
       : hasCustomQuota

@@ -12,8 +12,9 @@ export function acceptedCoverage(body, { accountStatus, count, blocked, now }) {
   const at = body.usageThroughAt;
   if (!Number.isSafeInteger(at) || at <= 0 || at !== body.syncedAt || at > now + 300_000 ||
       !Array.isArray(body.buckets) || count !== body.buckets.length || blocked ||
-      !Number.isFinite(body.lookbackDays) || body.lookbackDays < 7 || !['verified', 'unbound'].includes(accountStatus)) return null;
-  if (!['dbFiles', 'allTimeSteps', 'allTimeTokens'].every((k) => Number.isSafeInteger(body.odometer?.[k]) && body.odometer[k] >= 0)) return null;
+      !Number.isFinite(body.lookbackDays) || body.lookbackDays < 7 || !['verified', 'unbound', 'mismatch'].includes(accountStatus)) return null;
+  if (accountStatus !== 'mismatch' &&
+      !['dbFiles', 'allTimeSteps', 'allTimeTokens'].every((k) => Number.isSafeInteger(body.odometer?.[k]) && body.odometer[k] >= 0)) return null;
   return Math.min(at, now);
 }
 
@@ -55,11 +56,13 @@ export const deviceCoverageSql = `SELECT d.*, c.through_at FROM member_devices d
 
 export function assessQuotaWindows({ quota, changes, devices, members, buckets, classify, now }) {
   const byMember = new Map(members.map((m) => [m.id, new Map()]));
-  for (const d of devices) byMember.get(d.member_id)?.set(d.device_id, Number(d.through_at) || 0);
-  // A database predating device telemetry can still contain hourly rows from an unconfirmed device.
-  for (const b of buckets) {
-    const known = byMember.get(b.member_id);
-    if (known && b.device_id && !known.has(b.device_id)) known.set(b.device_id, 0);
+  for (const d of devices) {
+    const known = byMember.get(d.member_id);
+    if (!known || !d.device_id) continue;
+    const throughAt = Number(d.through_at) || 0;
+    const rawSeen = d.last_seen_at ?? d.lastSeenAt;
+    const lastSeenAt = rawSeen != null && Number.isFinite(Number(rawSeen)) && Number(rawSeen) > 0 ? Number(rawSeen) : null;
+    known.set(d.device_id, { throughAt, lastSeenAt });
   }
   const out = {};
   if (!quota?.configured) return out;
@@ -71,13 +74,22 @@ export function assessQuotaWindows({ quota, changes, devices, members, buckets, 
     const change = changes.find((r) => r.pool === pool && r.remaining_pct === pct && sameReset(r.reset_at, resetAt));
     const observedAt = change?.observed_at || quota.windowObservedAt?.[pool] || quota.observedAt;
     const previousPct = change?.previous_pct ?? null;
-    const coveredMembers = [...byMember.values()].filter((rows) => rows.size && [...rows.values()].every((at) => at >= observedAt)).length;
     const cycleStartMs = Math.floor(((resetAt || observedAt) - hours * HOUR) / HOUR) * HOUR;
     const evidenceStart = change?.previous_at ? Math.floor(change.previous_at / HOUR) * HOUR : cycleStartMs;
     const usage = new Map();
+    const cycleDevicesByMember = new Map();
     let tokens = 0, steps = 0, matchingActivity = false;
     for (const b of buckets) {
-      if (!byMember.has(b.member_id) || b.bucket_hour_ms < cycleStartMs || b.bucket_hour_ms > Math.min(observedAt, now) || classify(b.model) !== family) continue;
+      if (!byMember.has(b.member_id) || b.bucket_hour_ms < cycleStartMs || b.bucket_hour_ms > Math.min(observedAt, now)) continue;
+      if (b.device_id) {
+        let devSet = cycleDevicesByMember.get(b.member_id);
+        if (!devSet) {
+          devSet = new Set();
+          cycleDevicesByMember.set(b.member_id, devSet);
+        }
+        devSet.add(b.device_id);
+      }
+      if (classify(b.model) !== family) continue;
       const t = (b.input_tokens || 0) + (b.output_tokens || 0) + (b.cache_read_tokens || 0);
       const s = b.steps || 0;
       if (!t && !s) continue;
@@ -86,6 +98,21 @@ export function assessQuotaWindows({ quota, changes, devices, members, buckets, 
       usage.set(b.member_id, member);
       tokens += t; steps += s;
       if (b.bucket_hour_ms >= evidenceStart) matchingActivity = true;
+    }
+    let coveredMembers = 0;
+    for (const [memberId, knownDevices] of byMember.entries()) {
+      const cycleUsedIds = cycleDevicesByMember.get(memberId) || new Set();
+      const relevant = [];
+      for (const [devId, meta] of knownDevices.entries()) {
+        // Ignore retired devices that had no sync or usage in the current cycle.
+        const isActiveInCycle = meta.lastSeenAt === null || meta.lastSeenAt >= cycleStartMs || meta.throughAt >= cycleStartMs || cycleUsedIds.has(devId);
+        if (isActiveInCycle) relevant.push(meta.throughAt);
+      }
+      // A database predating device telemetry can still contain hourly rows from an unconfirmed device.
+      for (const devId of cycleUsedIds) {
+        if (!knownDevices.has(devId)) relevant.push(0);
+      }
+      if (relevant.length > 0 && relevant.every((at) => at >= observedAt)) coveredMembers++;
     }
     const reason = pct >= 100 ? null : coveredMembers < members.length ? 'coverage' : !matchingActivity ? 'no-matching-usage' : null;
     out[pool] = { info: { pool, remainingPct: pct, previousPct, dropPct: previousPct == null ? null : Math.round((previousPct - pct) * 10) / 10,

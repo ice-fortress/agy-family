@@ -33,7 +33,7 @@ import {
 import { FAVICON_SVG, renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.6.43';
+export const SERVER_VERSION = '0.6.44';
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
 const MAX_STEPS_PER_BUCKET = 50_000;
@@ -409,16 +409,17 @@ async function maybeAlertLowMasterQuota({ db, masterQuota, settings, now, fetchF
   }
 }
 
-// Missing coverage is a family reconciliation state. Keep the recorded drop even
-// when a member reported usage and never identify a person from absent evidence.
+// Only emit a family reconciliation alert when a quota drop has zero matching
+// reported usage; ordinary coverage lag is handled gently while keeping estimates visible.
 async function reportQuotaChange({ db, board, prevMasterQuota, settings, now, fetchFn }) {
-  const pending = (board.summary.quotaWindows || []).filter((w) => w.status === 'pending');
-  if (!pending.length) {
-    return maybeDetectUnattributedQuotaDrop({ db, prevMasterQuota, nextMasterQuota: board.masterSubscriptionQuota, settings, now, fetchFn });
-  }
-  for (const w of pending) {
+  const unattributed = (board.summary.quotaWindows || []).filter(
+    (w) => w.status === 'pending' && (w.reason === 'no-matching-usage' || (w.pool.endsWith('weekly') && !w.tokens && !w.steps)),
+  );
+  let alerted = false;
+  for (const w of unattributed) {
     const previous = prevMasterQuota?.[w.pool.startsWith('gemini') ? 'gemini' : 'thirdParty'];
     if (!(w.dropPct > 0) || previous?.[w.pool.endsWith('weekly') ? 'weeklyPct' : 'fiveHourPct'] !== w.previousPct) continue;
+    alerted = true;
     const label = (w.pool.startsWith('gemini') ? 'Gemini' : 'Claude') + (w.pool.endsWith('weekly') ? ' 周额度' : ' 5 小时额度');
     const reason = w.reason === 'coverage' ? `${w.coveredMembers}/${w.memberCount} 名成员的设备已同步至此次额度观测时间` : '该时段尚无同模型池的用量记录';
     const summary = `家庭待核对 · ${label}从 ${w.previousPct}% 降至 ${w.remainingPct}%（减少 ${w.dropPct} 个百分点）。${reason}。`;
@@ -429,6 +430,9 @@ async function reportQuotaChange({ db, board, prevMasterQuota, settings, now, fe
     await sendDedupedAlert({ db, alertKey: `quota:pending:${w.pool}:${w.resetAt || w.observedAt}:${Math.floor(w.remainingPct / 10)}`,
       kind: 'quota.unattributed', title: `[${settings.boardTitle}] 家庭额度待核对`, message: summary, settings,
       payload: { pool: w.pool, previousPct: w.previousPct, remainingPct: w.remainingPct, dropPct: w.dropPct }, now, fetchFn });
+  }
+  if (!alerted) {
+    await maybeDetectUnattributedQuotaDrop({ db, prevMasterQuota, nextMasterQuota: board.masterSubscriptionQuota, settings, now, fetchFn });
   }
 }
 
@@ -624,7 +628,14 @@ async function maybeDetectUnattributedQuotaDrop({ db, prevMasterQuota, nextMaste
     }
 
     // Check B: Cycle-level gradual drain ("温水煮青蛙" — catches repeated 2%~5% unattributed consumption)
-    if (!alertedPoolThisCall && nextResetAt && nextResetAt > now) {
+    const sameCycleForGradual =
+      prevMasterQuota?.configured &&
+      prevPctRaw !== null &&
+      prevPctRaw !== undefined &&
+      Number(prevPctRaw) > nextPct &&
+      ((prevResetAt && nextResetAt && Math.abs(prevResetAt - nextResetAt) <= 15 * 60_000) ||
+        (Number(prevPctRaw) >= 99.5 && !prevResetAt && nextResetAt && nextResetAt > now));
+    if (!alertedPoolThisCall && sameCycleForGradual && nextResetAt && nextResetAt > now) {
       const consumedPct = Math.round(Math.max(0, 100 - nextPct) * 10) / 10;
       if (consumedPct >= 20) {
         const cycleStartMs = nextResetAt - 7 * DAY_MS;
@@ -745,6 +756,8 @@ async function maybeAlertMemberQuotaThresholds({
   const isSubQuotaMode = todayBoard.summary.quotaMode === 'subscription';
   for (const tm of targetMembers || []) {
     if (!tm || (tm.quotaStatus !== 'over' && tm.quotaStatus !== 'warn')) continue;
+    // Hold back subscription over-quota push alerts until active members' devices catch up.
+    if (isSubQuotaMode && tm.quotaProvisional) continue;
     if (!(isSubQuotaMode || Number(settings.poolTotalCredits) > 0 || !tm.isAutoQuota)) continue;
     const isOver = tm.quotaStatus === 'over';
     let modeLabel = `组内实际占比 ${tm.sharePct}%（分配份额 ${tm.quotaPct}%，相对进度 ${tm.quotaUsedPct}%）`;
@@ -2280,6 +2293,7 @@ export function createApp({
             poolUsedPct: todayMember ? todayMember.poolUsedPct : 0,
             quotaUsedPct: todayMember ? todayMember.quotaUsedPct : 0,
             quotaStatus: todayMember ? todayMember.quotaStatus : 'ok',
+            quotaProvisional: Boolean(todayMember?.quotaProvisional),
             limitingQuotaPool: todayMember ? todayMember.limitingQuotaPool : null,
             ...capSnap,
           },

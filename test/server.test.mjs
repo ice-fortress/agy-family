@@ -2435,7 +2435,14 @@ test('quota sync hardening: stale/partial upsert guard, fresh equal-% confirmati
       },
     },
   });
-  assert.ok(webhooks.some((w) => w.body.content.text.includes('家庭额度待核对')));
+  // Under Option A, reported usage keeps provisional estimates visible on the board without spamming a
+  // coverage-lag webhook, while still holding back subscription over/warn push alerts until devices catch up.
+  const provBoard = await (await req('/api/board?period=today')).json();
+  const provAlice = provBoard.members.find((m) => m.id === alice.member.id);
+  assert.equal(provAlice.quotaProvisional, true);
+  assert.equal(provAlice.poolUsedPct, 36);
+  assert.equal(provAlice.quotaStatus, 'over');
+  assert.ok(!webhooks.some((w) => w.body.content.text.includes('家庭额度待核对')));
   assert.ok(!webhooks.some((w) => /配额比例(超出|预警)/.test(w.body.content.text)));
   webhooks.length = 0;
   // Legacy heartbeats above carry no complete scan. The last device to catch up triggers re-evaluation for everyone.
@@ -3145,8 +3152,8 @@ test('anti-tamper attribution v0.6.43: pool-specific & gradual cycle gaps, ghost
   });
   const ovPin = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
   assert.ok(
-    !ovPin.integrityEvents.some((e) => e.kind === 'ghost.online' && e.member_id === bob.member.id),
-    'A missing coverage report is not evidence of individual consumption',
+    ovPin.integrityEvents.some((e) => e.kind === 'ghost.online' && e.member_id === bob.member.id),
+    'Sole non-reporting member claiming mismatch during an acute -20% Claude drop must be pinpointed as ghost.online',
   );
 
   // 6. Dashboard UI renders live diagnostics container & new event badges cleanly

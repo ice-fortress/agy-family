@@ -83,7 +83,7 @@ import {
   promptText,
 } from '../src/prompt.mjs';
 
-const CLI_VERSION = '0.6.43';
+const CLI_VERSION = '0.6.44';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 const PACKAGE_ROOT = resolve(dirname(THIS_CLI_PATH), '..', '..', '..');
 
@@ -1287,12 +1287,22 @@ async function main() {
     const mqLine = formatMasterQuotaLine(board.masterSubscriptionQuota);
     if (mqLine) console.log(`  ${sanitizeCliText(mqLine, 200)}`);
     for (const w of s.quotaWindows || []) {
-      if (w.status === 'pending') console.log(`  Family quota pending · ${formatPendingWindow(w, 'en')}`);
+      if (w.status === 'pending' && (w.reason === 'no-matching-usage' || String(w.pool || '').endsWith('weekly'))) {
+        const hasUsage = (Number(w.tokens) || 0) > 0 || (Number(w.steps) || 0) > 0;
+        const prefix = w.reason === 'coverage' && hasUsage ? 'Quota estimating' : 'Family quota pending';
+        console.log(`  ${prefix} · ${formatPendingWindow(w, 'en')}`);
+      }
     }
     for (const m of board.members || []) {
       const role = m.role === 'manager' ? ' [Master]' : '';
       const qStatus = m.quotaStatus || 'ok';
-      const flag = qStatus === 'pending' ? ' [PERSONAL SHARE PENDING]' : qStatus === 'over' ? ' [OVER SHARE]' : qStatus === 'warn' ? ' [ABOVE SHARE]' : '';
+      const flag = qStatus === 'pending'
+        ? ' [PERSONAL SHARE PENDING]'
+        : qStatus === 'over'
+          ? (m.quotaProvisional ? ' [OVER SHARE · EST]' : ' [OVER SHARE]')
+          : qStatus === 'warn'
+            ? (m.quotaProvisional ? ' [ABOVE SHARE · EST]' : ' [ABOVE SHARE]')
+            : '';
       const acctFlag =
         m.accountStatus === 'mismatch'
           ? ' [non-family paused]'

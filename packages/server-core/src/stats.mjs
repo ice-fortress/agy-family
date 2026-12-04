@@ -33,9 +33,8 @@ export function computeBucketCostParts(row, settings = {}) {
     fallback: true,
   });
   if (inp + out + cached <= 0) {
-    const est = Number(row.est_usd) || 0;
     return {
-      usd: est,
+      usd: 0,
       inputUsd: 0,
       outputUsd: 0,
       cacheReadUsd: 0,
@@ -191,6 +190,11 @@ export function formatBoardIp(rawIp, maskIp = true) {
   if (maskIp) return maskIpAddress(s);
   if (s === '127.0.0.1' || s === '::1' || s === 'local') return 'local';
   return s;
+}
+
+export function formatShortDeviceTag(rawId) {
+  const s = String(rawId || '').trim();
+  return s ? `#${s.slice(-4)}` : '';
 }
 
 export function roundUsd(n) {
@@ -1531,9 +1535,10 @@ export async function buildBoardPayload(
   const quotasMap = resolveFamilyQuotas(membersRaw);
 
   const queryStart = Math.min(win.startMs, trendStartMs, cycleInfo.cycleStartMs, prevStartMs, now - 8 * DAY_MS);
+  const queryEnd = Math.max(win.endMs, trendEndMs, prevEndMs, now + HOUR_MS);
   const buckets = await db.all(
-    'SELECT member_id, device_id, bucket_hour_ms, source, model, input_tokens, output_tokens, cache_read_tokens, thinking_tokens, steps, est_usd FROM usage_buckets WHERE bucket_hour_ms >= ?',
-    [queryStart],
+    'SELECT member_id, device_id, bucket_hour_ms, source, model, input_tokens, output_tokens, cache_read_tokens, thinking_tokens, steps, est_usd FROM usage_buckets WHERE bucket_hour_ms >= ? AND bucket_hour_ms <= ?',
+    [queryStart, queryEnd],
   );
 
   const byMember = new Map();
@@ -1636,6 +1641,13 @@ export async function buildBoardPayload(
   for (const b of buckets || []) {
     const src = b.source === 'cli' ? 'cli' : 'desktop';
     if (sourceFilter !== 'all' && src !== sourceFilter) continue;
+
+    const inHourly = hourlyMap.has(b.bucket_hour_ms);
+    const inTrend = b.bucket_hour_ms >= trendStartMs && b.bucket_hour_ms <= trendEndMs;
+    const inCycle = b.bucket_hour_ms >= cycleInfo.cycleStartMs;
+    const inPrev = b.bucket_hour_ms >= prevStartMs && b.bucket_hour_ms <= prevEndMs;
+    const inWin = b.bucket_hour_ms >= win.startMs && b.bucket_hour_ms <= win.endMs;
+    if (!inHourly && !inTrend && !inCycle && !inPrev && !inWin) continue;
 
     const inp = Number(b.input_tokens) || 0;
     const out = Number(b.output_tokens) || 0;
@@ -1772,10 +1784,6 @@ export async function buildBoardPayload(
     if (entry.list.length < 4) entry.list.push(kd);
     knownDevicesByMember.set(kd.member_id, entry);
   }
-  const formatShortDeviceTag = (rawId) => {
-    const s = String(rawId || '').trim();
-    return s ? `#${s.slice(-4)}` : '';
-  };
 
   totalUsd = roundUsd(totalUsd);
   cycleUsedUsd = roundUsd(cycleUsedUsd);
@@ -2228,9 +2236,10 @@ export async function buildMemberDetailPayload(
   // Compute group totals across today / 7d / cycle + selected window for percentage share comparison
   const activeIdSet = new Set((activeMembers || []).map((m) => m.id));
   const earliestGroupWin = Math.min(todayWin.startMs, weeklyWin.startMs, cycleWin.startMs, win.startMs, now - 8 * DAY_MS);
+  const latestGroupWin = Math.max(win.endMs, now + HOUR_MS);
   const groupRows = await db.all(
-    'SELECT member_id, bucket_hour_ms, model, input_tokens, output_tokens, cache_read_tokens, est_usd FROM usage_buckets WHERE bucket_hour_ms >= ?',
-    [earliestGroupWin],
+    'SELECT member_id, bucket_hour_ms, model, input_tokens, output_tokens, cache_read_tokens, est_usd FROM usage_buckets WHERE bucket_hour_ms >= ? AND bucket_hour_ms <= ?',
+    [earliestGroupWin, latestGroupWin],
   );
   let groupTodayUsd = 0;
   let groupWeeklyUsd = 0;
@@ -2254,8 +2263,8 @@ export async function buildMemberDetailPayload(
   const queryStart = Math.min(win.startMs, sevenDaysStart, now - 24 * HOUR_MS);
 
   const rows = await db.all(
-    'SELECT device_id, bucket_hour_ms, source, model, input_tokens, output_tokens, cache_read_tokens, thinking_tokens, steps, est_usd, updated_at FROM usage_buckets WHERE member_id = ? AND bucket_hour_ms >= ?',
-    [member.id, queryStart],
+    'SELECT device_id, bucket_hour_ms, source, model, input_tokens, output_tokens, cache_read_tokens, thinking_tokens, steps, est_usd, updated_at FROM usage_buckets WHERE member_id = ? AND bucket_hour_ms >= ? AND bucket_hour_ms <= ?',
+    [member.id, queryStart, latestGroupWin],
   );
 
   const curHour = Math.floor(now / HOUR_MS) * HOUR_MS;
@@ -2419,8 +2428,11 @@ export async function buildMemberDetailPayload(
   const devices = Array.from(deviceMap.values())
     .map((d) => {
       const meta = knownDeviceMap.get(d.deviceId) || null;
+      const tag = formatShortDeviceTag(d.deviceId);
       return {
         ...d,
+        deviceId: tag,
+        deviceTag: tag,
         platform: meta?.platform || '',
         clientKind: meta?.client_kind || '',
         clientVersion: meta?.client_version || '',

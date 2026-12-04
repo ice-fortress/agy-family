@@ -395,3 +395,24 @@ test('interactive CLI prompt discovers deduplicated local accounts and supports 
     rmSync(fakeHome, { recursive: true, force: true });
   }
 });
+
+test('security audit v0.6.40: createMemberInvite rejects shell-injected inviteUri and buildWranglerConfig sanitizes databaseName', async () => {
+  await assert.rejects(
+    createMemberInvite({
+      url: 'https://fam.example.com',
+      adminKey: 'adm_test',
+      name: 'Alice',
+      fetchFn: async () =>
+        new Response(JSON.stringify({ ok: true, member: { name: 'Alice' }, inviteUri: 'agyfam://join?d=abc" && calc #' }), {
+          status: 201,
+        }),
+    }),
+    /invalid invite URI/i,
+  );
+  const cfg = buildWranglerConfig({
+    workerName: 'fam-1',
+    databaseName: 'my db; rm -rf /',
+    databaseId: '11112222-3333-4444-5555-666677778888',
+  });
+  assert.equal(cfg.d1_databases[0].database_name, 'my-db-rm--rf');
+});

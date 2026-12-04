@@ -11,11 +11,13 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   buildSyncPayload,
+  buildWindowsNodeInvocation,
   extractEmailFromHookPayload,
   fetchBoardSummary,
   getOrCreateSharedDeviceId,
   hashEmailSha256,
   inspectStatusLineTap,
+  normalizeSha256Hex,
   noteAutoSyncCompleted,
   readLocalActiveEmailHint,
   readMasterConfig,
@@ -85,10 +87,18 @@ export function agySkillPath(home = homedir()) {
   return join(agySkillDir(home), 'SKILL.md');
 }
 
+const ALLOWED_HOOK_EVENTS = new Set(['pre-invocation', 'stop', 'statusline']);
+
 export function buildHookCommand(executable, cliPath, eventArg, platform = process.platform) {
+  if (!ALLOWED_HOOK_EVENTS.has(eventArg)) {
+    throw new Error(`Unsupported hook event: ${eventArg}`);
+  }
   if (platform === 'win32') {
     const encodedUrl = Buffer.from(pathToFileURL(cliPath).href).toString('base64');
-    return `node -e "process.argv=['node','agy-family','hook-run','${eventArg}'];import(Buffer.from('${encodedUrl}','base64').toString())"`;
+    return buildWindowsNodeInvocation(
+      executable,
+      `-e "process.argv=['node','agy-family','hook-run','${eventArg}'];import(Buffer.from('${encodedUrl}','base64').toString())"`,
+    );
   }
   return `${shQuote(executable)} ${shQuote(cliPath)} hook-run ${eventArg}`;
 }
@@ -279,17 +289,31 @@ function fmtUsd(n) {
   return `$${(Number(n) || 0).toFixed(2)}`;
 }
 
+function numSafe(val, fallback = 0) {
+  const n = Number(val);
+  return Number.isFinite(n) ? Math.round(n * 10) / 10 : fallback;
+}
+
+function sanitizeMdInline(val, maxLen = 80) {
+  return String(val ?? '')
+    .replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
+    .replace(/[\x00-\x1f\x7f]+/g, ' ')
+    .replace(/[\\|`*_[\]<>#]/g, (ch) => `\\${ch}`)
+    .trim()
+    .slice(0, maxLen);
+}
+
 function makeBar(pct, width = 10) {
   const filled = Math.max(0, Math.min(width, Math.round(((Number(pct) || 0) / 100) * width)));
   return '█'.repeat(filled) + '░'.repeat(width - filled);
 }
 
-function buildZeroTokenMarkdownResponse(markdown, plainSummary = '') {
+function buildZeroTokenMarkdownResponse(markdown, plainSummary = 'Displayed agy-family output to user.') {
   return {
     injectSteps: [
       {
         systemMessage: {
-          systemMessage: plainSummary || markdown,
+          systemMessage: plainSummary,
           metadata: {
             user_markdown: markdown,
           },
@@ -342,22 +366,22 @@ function fmtResetCdShort(ms) {
 }
 
 function formatStatusMarkdown(board, cfg) {
-  const periodLabel = { today: '今日', '7d': '近 7 天', cycle: '本周期', '30d': '近 30 天' }[board.period] || board.period;
+  const periodLabel = { today: '今日', '7d': '近 7 天', cycle: '本周期', '30d': '近 30 天' }[board.period] || sanitizeMdInline(board.period, 20);
   const s = board.summary || {};
   const mq = board.masterSubscriptionQuota;
   const masterLine = mq && mq.configured
     ? (() => {
         const g = mq.gemini || {};
         const tp = mq.thirdParty || {};
-        const fmtP = (pct, ms) => (pct !== null && pct !== undefined ? `\`${pct}%\`${ms ? ` (${fmtResetCdShort(ms)})` : ''}` : '`—`');
-        const tier = mq.planTier ? ` (${mq.planTier})` : '';
+        const fmtP = (pct, ms) => (pct !== null && pct !== undefined ? `\`${numSafe(pct)}%\`${ms ? ` (${fmtResetCdShort(ms)})` : ''}` : '`—`');
+        const tier = mq.planTier ? ` (${sanitizeMdInline(mq.planTier, 40)})` : '';
         return `**主号订阅额度${tier}**：Gemini 5h ${fmtP(g.fiveHourPct, g.fiveHourResetInMs)} · 周 ${fmtP(g.weeklyPct, g.weeklyResetInMs)} | Claude 5h ${fmtP(tp.fiveHourPct, tp.fiveHourResetInMs)} · 周 ${fmtP(tp.weeklyPct, tp.weeklyResetInMs)}`;
       })()
     : '';
-  const summaryLine = `**家庭组总览**：在线 \`${s.onlineCount}/${s.memberCount}\`（上限 ${s.maxMembers || 6} 人） · 按百分比份额核算（折算参考 \`${fmtUsd(s.totalUsd)}\`）`;
+  const summaryLine = `**家庭组总览**：在线 \`${numSafe(s.onlineCount)}/${numSafe(s.memberCount)}\`（上限 ${numSafe(s.maxMembers || 6)} 人） · 按百分比份额核算（折算参考 \`${fmtUsd(s.totalUsd)}\`）`;
 
   const lines = [
-    `### ${board.boardTitle || 'Google 家庭组透明看板'} · ${periodLabel} *(0 tokens)*`,
+    `### ${sanitizeMdInline(board.boardTitle, 60) || 'Google 家庭组透明看板'} · ${periodLabel} *(0 tokens)*`,
     '',
     ...(masterLine ? [masterLine, ''] : []),
     summaryLine,
@@ -370,9 +394,10 @@ function formatStatusMarkdown(board, cfg) {
     const badges = [];
     if (m.role === 'manager') badges.push('主号');
     if (cfg?.memberId && m.id === cfg.memberId) badges.push('我');
-    const nameStr = badges.length ? `**${m.name}** (${badges.join('·')})` : m.name;
-    const qPct = m.quotaPct ?? (s.memberCount > 0 ? Math.round((100 / s.memberCount) * 10) / 10 : 100);
-    const qUsed = m.quotaUsedPct ?? (qPct > 0 ? Math.round(((m.sharePct || 0) / qPct) * 1000) / 10 : 0);
+    const safeName = sanitizeMdInline(m.name, 40) || 'member';
+    const nameStr = badges.length ? `**${safeName}** (${badges.join('·')})` : safeName;
+    const qPct = numSafe(m.quotaPct ?? (s.memberCount > 0 ? Math.round((100 / s.memberCount) * 10) / 10 : 100));
+    const qUsed = numSafe(m.quotaUsedPct ?? (qPct > 0 ? Math.round(((Number(m.sharePct) || 0) / qPct) * 1000) / 10 : 0));
     const qStatus = m.quotaStatus || 'ok';
     const acctBadge =
       m.accountStatus === 'mismatch'
@@ -383,7 +408,7 @@ function formatStatusMarkdown(board, cfg) {
     const statusStr =
       (qStatus === 'over' ? '🔴 超份额' : qStatus === 'warn' ? '🟡 偏高' : m.online ? '🟢 在线' : '⚪ 离线') + acctBadge;
     const progress = `\`${makeBar(Math.min(100, qUsed))}\` 份额 ${qPct}%`;
-    lines.push(`| ${nameStr} | ${statusStr} | ${progress} | **${m.sharePct ?? 0}%** | ${fmtUsd(m.usedUsd)} |`);
+    lines.push(`| ${nameStr} | ${statusStr} | ${progress} | **${numSafe(m.sharePct)}%** | ${fmtUsd(m.usedUsd)} |`);
   }
 
   const link = boardLinkFromConfig(cfg);
@@ -438,10 +463,10 @@ export async function handlePreInvocation(
     if (isQuotaOver) {
       const detail =
         member.quotaMode === 'subscription'
-          ? `本轮周额度已用个人限额 \`${member.quotaUsedPct}%\`（占总池 \`${member.poolUsedPct}%\` / 分配份额 \`${member.quotaPct}%\`）`
+          ? `本轮周额度已用个人限额 \`${numSafe(member.quotaUsedPct)}%\`（占总池 \`${numSafe(member.poolUsedPct)}%\` / 分配份额 \`${numSafe(member.quotaPct)}%\`）`
           : member.quotaMode === 'pool'
-            ? `个人池份额已用 \`${member.quotaUsedPct}%\`（分配份额 \`${member.quotaPct}%\`）`
-            : `今日组内占比 \`${member.sharePct}%\`（分配份额 \`${member.quotaPct}%\`）`;
+            ? `个人池份额已用 \`${numSafe(member.quotaUsedPct)}%\`（分配份额 \`${numSafe(member.quotaPct)}%\`）`
+            : `今日组内占比 \`${numSafe(member.sharePct)}%\`（分配份额 \`${numSafe(member.quotaPct)}%\`）`;
       return buildGentleReminderResponse(
         `> **agy-family 提醒**：你的家庭组配额已超出约定比例（${detail}），建议错峰或节流以照顾家庭组共享额度。输入 \`/family\` 查看详情${link ? ` · ${link}` : ''}。`,
       );
@@ -467,7 +492,7 @@ export async function handlePreInvocation(
           ? member.cyclePct
           : member.dailyPct;
     return buildGentleReminderResponse(
-      `> **agy-family 提醒**：你已达到${scope}约定上限（\`${fmtUsd(used)} / ${fmtUsd(cap)}\`，\`${pct}%\`），建议错峰或节流以照顾家庭组共享额度。输入 \`/family\` 查看详情${link ? ` · ${link}` : ''}。`,
+      `> **agy-family 提醒**：你已达到${scope}约定上限（\`${fmtUsd(used)} / ${fmtUsd(cap)}\`，\`${numSafe(pct)}%\`），建议错峰或节流以照顾家庭组共享额度。输入 \`/family\` 查看详情${link ? ` · ${link}` : ''}。`,
     );
   }
 
@@ -658,10 +683,10 @@ export async function handlePreInvocation(
       const acctSuffix = m.accountStatus === 'verified' ? ' · `✓ 家庭组号`' : '';
       const quotaDetail =
         m.quotaMode === 'subscription'
-          ? `本轮周限额已用 \`${m.quotaUsedPct ?? 0}%\`（占总池 \`${m.poolUsedPct ?? 0}%\` / 分配份额 \`${m.quotaPct ?? 100}%\` · 今日参考 \`${fmtUsd(m.dailyUsedUsd)}\`）`
-          : `今日占比 \`${m.sharePct ?? 0}%\`（分配份额 \`${m.quotaPct ?? 100}%\` · 参考 \`${fmtUsd(m.dailyUsedUsd)}\`）`;
+          ? `本轮周限额已用 \`${numSafe(m.quotaUsedPct)}%\`（占总池 \`${numSafe(m.poolUsedPct)}%\` / 分配份额 \`${numSafe(m.quotaPct ?? 100)}%\` · 今日参考 \`${fmtUsd(m.dailyUsedUsd)}\`）`
+          : `今日占比 \`${numSafe(m.sharePct)}%\`（分配份额 \`${numSafe(m.quotaPct ?? 100)}%\` · 参考 \`${fmtUsd(m.dailyUsedUsd)}\`）`;
       return buildZeroTokenMarkdownResponse(
-        `✅ 同步完成（${cmd.fullSync ? '全量' : '增量'} \`${res?.acceptedBuckets ?? 0}\` 桶）· **${m.name || cfg.memberName || '本人'}**${acctSuffix} ${quotaDetail}`,
+        `✅ 同步完成（${cmd.fullSync ? '全量' : '增量'} \`${numSafe(res?.acceptedBuckets)}\` 桶）· **${sanitizeMdInline(m.name || cfg.memberName || '本人', 40)}**${acctSuffix} ${quotaDetail}`,
       );
     } catch (err) {
       return buildZeroTokenMarkdownResponse(`❌ 同步失败：${err?.message || err}`);
@@ -701,7 +726,7 @@ export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(),
   const { payload, scan, nextSyncedHashes, nextAccountLedger } = await buildSyncPayload({
     deviceId,
     clientKind: 'cli',
-    clientVersion: '0.6.39',
+    clientVersion: '0.6.40',
     home,
     fileCache: cache,
     syncedHashes: prevHashes,
@@ -726,12 +751,21 @@ export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(),
   noteAutoSyncCompleted({ home });
 
   if (res?.member) {
-    const serverExpected = res.member.expectedEmailHash || '';
+    const existing = readJsonSafe(cfgPath) || cfg;
+    const prevExpected = normalizeSha256Hex(existing.expectedEmailHash || cfg.expectedEmailHash || '');
+    const serverExpected = normalizeSha256Hex(res.member.expectedEmailHash || '');
+    // Refuse silent downgrade from an already-bound family account to unbound (`""`).
+    // Unbinding requires an explicit `agy-family join` with a new invite.
+    const nextExpected = serverExpected || prevExpected;
+    const bindingChanged = Boolean(serverExpected && prevExpected && serverExpected !== prevExpected);
     if (
       (res.member.id && cfg.memberId !== res.member.id) ||
-      (res.member.expectedEmailHash !== undefined && (cfg.expectedEmailHash || '') !== serverExpected)
+      nextExpected !== prevExpected
     ) {
-      const existing = readJsonSafe(cfgPath) || cfg;
+      if (bindingChanged) {
+        rmSync(accountLedgerPath, { force: true });
+        rmSync(syncedHashesPath, { force: true });
+      }
       writeJsonAtomic(
         cfgPath,
         {
@@ -739,7 +773,7 @@ export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(),
           deviceId,
           memberId: res.member.id || existing.memberId,
           memberName: res.member.name || existing.memberName || '',
-          expectedEmailHash: serverExpected,
+          expectedEmailHash: nextExpected,
         },
         0o600,
       );

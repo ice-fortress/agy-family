@@ -9,17 +9,32 @@ import { checkOfflineMembersAndAlert, createApp, syncServerPricingCache } from '
 import { ensureSchema } from '../../server-core/src/schema.mjs';
 import { createSqliteAdapter } from './db-sqlite.mjs';
 
+const PROXY_HEADERS_ALL = new Set([
+  'cf-connecting-ip',
+  'cf-ipcountry',
+  'x-forwarded-for',
+  'x-real-ip',
+  'x-forwarded-host',
+  'x-forwarded-proto',
+]);
+const CLOUDFLARE_ONLY_HEADERS = new Set(['cf-connecting-ip', 'cf-ipcountry']);
+const SAFE_HOST_RE = /^[A-Za-z0-9.\-:\[\]]{1,255}$/;
+
 export function startNodeServer({
   port = Number(process.env.PORT || 8787),
   host = process.env.HOST || '0.0.0.0',
   dbPath = process.env.DB_PATH || resolve(process.cwd(), 'data', 'agy-family.db'),
   adminKey = String(process.env.AGY_FAMILY_ADMIN_KEY || '').trim(),
   publicBaseUrl = String(process.env.PUBLIC_BASE_URL || '').trim(),
+  trustProxy = process.env.TRUST_PROXY || '',
   envDefaults = {},
   disableBackgroundJobs = dbPath === ':memory:',
 } = {}) {
   const effectiveAdminKey = adminKey || randomToken('adm');
   const generatedAdminKey = !adminKey;
+  const trustProxyMode = String(trustProxy === true ? 'true' : trustProxy || '').trim().toLowerCase();
+  const trustProxyEnabled = ['1', 'true', 'yes', 'cloudflare'].includes(trustProxyMode);
+  const trustCloudflare = trustProxyMode === 'cloudflare';
 
   const db = createSqliteAdapter(dbPath);
   const mergedDefaults = {
@@ -42,13 +57,31 @@ export function startNodeServer({
 
   const server = createServer(async (req, res) => {
     try {
-      const proto = req.headers['x-forwarded-proto'] || 'http';
-      const reqHost = req.headers['x-forwarded-host'] || req.headers.host || `127.0.0.1:${port}`;
-      const url = new URL(req.url || '/', `${proto}://${reqHost}`);
+      const rawPath = req.url || '/';
+      if (!rawPath.startsWith('/') || rawPath.startsWith('//') || /[\r\n\0]/.test(rawPath)) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Invalid request URL' }));
+        return;
+      }
+
+      const rawProto = trustProxyEnabled
+        ? String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase()
+        : '';
+      const proto = rawProto === 'https' || rawProto === 'http' ? rawProto : 'http';
+      const candidateHost = String(
+        (trustProxyEnabled ? req.headers['x-forwarded-host'] : '') || req.headers.host || '',
+      )
+        .split(',')[0]
+        .trim();
+      const reqHost = SAFE_HOST_RE.test(candidateHost) ? candidateHost : `127.0.0.1:${port}`;
+      const url = new URL(rawPath, `${proto}://${reqHost}`);
 
       const headers = new Headers();
       for (const [k, v] of Object.entries(req.headers)) {
         if (v === undefined) continue;
+        const lk = k.toLowerCase();
+        if (!trustProxyEnabled && PROXY_HEADERS_ALL.has(lk)) continue;
+        if (trustProxyEnabled && !trustCloudflare && CLOUDFLARE_ONLY_HEADERS.has(lk)) continue;
         headers.set(k, Array.isArray(v) ? v.join(', ') : v);
       }
       if (!headers.has('cf-connecting-ip') && !headers.has('x-forwarded-for') && !headers.has('x-real-ip')) {
@@ -86,9 +119,9 @@ export function startNodeServer({
       res.writeHead(webRes.status, outHeaders);
       const buf = Buffer.from(await webRes.arrayBuffer());
       res.end(buf);
-    } catch (err) {
+    } catch {
       res.writeHead(500, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: err?.message || 'Internal server error' }));
+      res.end(JSON.stringify({ error: 'Internal server error' }));
     }
   });
 

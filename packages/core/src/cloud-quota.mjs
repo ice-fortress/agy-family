@@ -8,6 +8,7 @@
 // Refresh uses the installed-app OAuth client id/secret (overridable via AGY_OAUTH_CLIENT_SECRET or local credential JSON).
 
 import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -70,7 +71,8 @@ export function readAntigravitySystemCredentialSecret({
       return run('/usr/bin/security', ['find-generic-password', '-s', KEYRING_SERVICE, '-a', KEYRING_ACCOUNT, '-w']);
     }
     if (platform === 'linux') {
-      return run('secret-tool', ['lookup', 'service', KEYRING_SERVICE, 'username', KEYRING_ACCOUNT]);
+      const bin = existsSync('/usr/bin/secret-tool') ? '/usr/bin/secret-tool' : 'secret-tool';
+      return run(bin, ['lookup', 'service', KEYRING_SERVICE, 'username', KEYRING_ACCOUNT]);
     }
     if (platform === 'win32') {
       const ps = resolvePowerShellBinary({ env, platform });
@@ -250,13 +252,29 @@ export function readLocalAntigravityCredential({
   return fileFallback;
 }
 
+export function isTrustedCloudCodeBaseUrl(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return false;
+  let parsed;
+  try {
+    parsed = new URL(s);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) return false;
+  if (parsed.port && parsed.port !== '443') return false;
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+  return host.endsWith('.googleapis.com') && host.length > '.googleapis.com'.length;
+}
+
 export function selectCloudCodeBaseUrl({
   isGcpTos = false,
   projectId = '',
   env = process.env,
 } = {}) {
   const override = String(env?.ANTIGRAVITY_CLOUD_CODE_URL_OVERRIDE || '').trim();
-  if (override) return override.replace(/\/+$/, '');
+  if (override && isTrustedCloudCodeBaseUrl(override)) return override.replace(/\/+$/, '');
   const project = String(projectId || '').trim();
   if (isGcpTos && project && project !== 'aicode-consumers') return CLOUD_CODE_PROD_BASE;
   const internal = /^(1|true|yes|on)$/i.test(String(env?.ANTIGRAVITY_IS_GOOGLE_INTERNAL || ''));
@@ -329,7 +347,7 @@ function buildMetadata(platform, arch, projectId) {
     ideName: 'antigravity',
     ideType: 'ANTIGRAVITY',
     ideVersion: DEFAULT_IDE_VERSION,
-    pluginVersion: '0.6.39',
+    pluginVersion: '0.6.40',
     platform: platformEnum(osName, archName),
     updateChannel: 'stable',
     pluginType: 'GEMINI',
@@ -355,6 +373,7 @@ async function postJson(fetchFn, url, { accessToken, userAgent, body, extraHeade
   try {
     const res = await fetchFn(url, {
       method: 'POST',
+      redirect: 'error',
       headers: {
         Authorization: `Bearer ${accessToken}`,
         'Content-Type': 'application/json',
@@ -394,6 +413,7 @@ async function refreshAccessToken({ refreshToken, clientId, clientSecret, fetchF
   try {
     const res = await fetchFn(GOOGLE_TOKEN_URL, {
       method: 'POST',
+      redirect: 'error',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
         'User-Agent': `antigravity/${DEFAULT_IDE_VERSION}`,
@@ -440,8 +460,12 @@ function readCloudQuotaBackoff(home, now) {
 function writeCloudQuotaBackoff(home, untilMs, reason) {
   try {
     const fp = cloudQuotaBackoffPath(home);
-    mkdirSync(dirname(fp), { recursive: true });
-    const tmp = `${fp}.${process.pid}.${Date.now()}.tmp`;
+    const dir = dirname(fp);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    try {
+      chmodSync(dir, 0o700);
+    } catch {}
+    const tmp = `${fp}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
     writeFileSync(tmp, `${JSON.stringify({ untilMs, reason }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
     try {
       renameSync(tmp, fp);
@@ -515,11 +539,15 @@ async function maybeOnboard({ fetchFn, baseUrl, accessToken, userAgent, tierId, 
   let data = res.json;
   if (!data.done && data.name) {
     const op = String(data.name).trim().replace(/^\/+/, '');
+    if (!/^[A-Za-z0-9._/-]{1,200}$/.test(op) || op.includes('..')) {
+      return '';
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15_000);
     try {
       const poll = await fetchFn(`${baseUrl}/v1internal/${op}`, {
         method: 'GET',
+        redirect: 'error',
         headers: {
           Authorization: `Bearer ${accessToken}`,
           'Content-Type': 'application/json',

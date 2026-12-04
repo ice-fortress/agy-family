@@ -23,15 +23,19 @@ import {
   estimateUsageUsd,
   extractLocalSubscriptionQuota,
   extractModelsDevRates,
+  fetchPersonalCloudCodeQuota,
   formatCompactStatusLineOutput,
   hashEmailSha256,
   ingestStatusLineQuotaPayload,
   inspectStatusLineTap,
   installStatusLineTap,
   isKnownModelRate,
+  isTrustedCloudCodeBaseUrl,
   localQuotaCachePath,
   lookupRates,
   maskEmailHint,
+  mergeSqliteWalBuffers,
+  normalizeBaseUrl,
   normalizeModelName,
   parseStepUsageMetadata,
   probeLiveQuotaViaAgyCli,
@@ -39,6 +43,7 @@ import {
   readLocalActiveEmailHint,
   readLocalAntigravityCredential,
   rememberServerSyncInterval,
+  requestWebLoginTicket,
   resolveModelEnum,
   shouldAutoProbeQuota,
   uninstallStatusLineTap,
@@ -434,7 +439,9 @@ test('SHA-256 email binding: detects local CLI/IDE account hash and excludes mid
     });
     assert.equal(s2.stats.accountStatus, 'mismatch');
     assert.equal(s2.stats.pausedByMismatch, true);
-    assert.equal(s2.payload.account.emailHash, otherHash);
+    assert.match(s2.payload.account.emailHash, /^[a-f0-9]{64}$/);
+    assert.notEqual(s2.payload.account.emailHash, otherHash, 'Must not leak unrelated personal email hash on mismatch');
+    assert.notEqual(s2.payload.account.emailHash, familyHash);
     assert.equal(s2.payload.buckets.length, 0);
     assert.equal(s2.payload.odometer, null);
 
@@ -1361,4 +1368,146 @@ test('scanner retains compacted (status=5), cancelled (6), and error (7) steps a
     db.close();
     rmSync(temporary, { recursive: true, force: true });
   }
+});
+
+test('security audit v0.6.40: ticket enterUrl validation, cross-board master quota privacy, Cloud Code URL allowlist, WAL OOM guard, and invite URL hardening', async () => {
+  // 1. requestWebLoginTicket rejects untrusted enterUrl (file://, cross-origin, shell metachars) and bad tickets
+  const evilFetch = (payload) => async () => new Response(JSON.stringify(payload), { status: 200 });
+  await assert.rejects(
+    requestWebLoginTicket({
+      url: 'https://board.example.com',
+      token: 'agf_tok',
+      fetchFn: evilFetch({ ok: true, ticket: 'agt_0123456789abcdef0123456789abcdef', enterUrl: 'file:///System/Applications/Calculator.app' }),
+    }),
+    /untrusted login URL/i,
+  );
+  await assert.rejects(
+    requestWebLoginTicket({
+      url: 'https://board.example.com',
+      token: 'agf_tok',
+      fetchFn: evilFetch({ ok: true, ticket: 'agt_0123456789abcdef0123456789abcdef', enterUrl: 'https://evil.example.com/auth/enter?t=x' }),
+    }),
+    /untrusted login URL/i,
+  );
+  await assert.rejects(
+    requestWebLoginTicket({
+      url: 'https://board.example.com',
+      token: 'agf_tok',
+      fetchFn: evilFetch({ ok: true, ticket: 'bad&calc.exe', enterUrl: 'https://board.example.com/auth/enter?t=bad&calc.exe' }),
+    }),
+    /invalid login ticket/i,
+  );
+  const validTicket = await requestWebLoginTicket({
+    url: 'https://board.example.com',
+    token: 'agf_tok',
+    fetchFn: evilFetch({ ok: true, ticket: 'agt_0123456789abcdef0123456789abcdef', scope: 'member' }),
+  });
+  assert.equal(validTicket.enterUrl, 'https://board.example.com/auth/enter?t=agt_0123456789abcdef0123456789abcdef');
+
+  // 2. master.json plaintext emailAddress is NEVER put into accountLabel AND master quota NEVER leaks to an unrelated board
+  const fakeHome = join(tmpdir(), `agf-sec-quota-${Date.now()}`);
+  mkdirSync(fakeHome, { recursive: true });
+  try {
+    const masterHash = hashEmailSha256('owner.secret@gmail.com');
+    const otherBoardHash = hashEmailSha256('other.board@gmail.com');
+    writeMasterConfig(
+      {
+        emailHash: masterHash,
+        emailAddress: 'owner.secret@gmail.com',
+        maskedEmail: 'ow***@gmail.com',
+        boundAt: Date.now(),
+      },
+      { home: fakeHome },
+    );
+    const ingested = ingestStatusLineQuotaPayload(
+      {
+        email: 'owner.secret@gmail.com',
+        plan_tier: 'ULTRA',
+        quota: { 'gemini-weekly': { remaining_fraction: 0.7 } },
+      },
+      { home: fakeHome, now: 1_700_000_000_000 },
+    );
+    assert.equal(ingested.quota.accountLabel, 'ow***@gmail.com');
+    assert.equal(ingested.quota.accountLabel.includes('owner.secret'), false);
+
+    const sameBoardQ = extractLocalSubscriptionQuota({
+      home: fakeHome,
+      expectedEmailHash: masterHash,
+      now: 1_700_000_010_000,
+    });
+    assert.equal(sameBoardQ.accountLabel, 'ow***@gmail.com');
+    assert.equal(sameBoardQ.isMasterExplicit, true);
+
+    const unrelatedBoardQ = extractLocalSubscriptionQuota({
+      home: fakeHome,
+      expectedEmailHash: otherBoardHash,
+      now: 1_700_000_010_000,
+    });
+    assert.equal(unrelatedBoardQ, null, 'Master quota must NOT leak to an unrelated board');
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+
+  // 3. ANTIGRAVITY_CLOUD_CODE_URL_OVERRIDE rejects non-Google / http origins and fetch uses redirect: 'error'
+  assert.equal(isTrustedCloudCodeBaseUrl('https://evil.example.com'), false);
+  assert.equal(isTrustedCloudCodeBaseUrl('https://googleapis.com.evil.com'), false);
+  assert.equal(isTrustedCloudCodeBaseUrl('http://cloudcode-pa.googleapis.com'), false);
+  assert.equal(isTrustedCloudCodeBaseUrl('https://cloudcode-pa.googleapis.com'), true);
+  assert.equal(
+    selectCloudCodeBaseUrl({ env: { ANTIGRAVITY_CLOUD_CODE_URL_OVERRIDE: 'https://attacker.example.com' } }),
+    CLOUD_CODE_DAILY_BASE,
+  );
+  let cloudRedirect = '';
+  await fetchPersonalCloudCodeQuota({
+    accessToken: 'tok_test',
+    env: {},
+    fetchFn: async (_u, init) => {
+      cloudRedirect = init.redirect;
+      return new Response('{}', { status: 401 });
+    },
+  });
+  assert.equal(cloudRedirect, 'error');
+
+  // 4. WAL merger refuses giant OOM dbSizeAfterCommit allocations safely
+  const dbHeader = new Uint8Array(4096);
+  const dv = new DataView(dbHeader.buffer);
+  dv.setUint16(16, 4096, false);
+  dbHeader[18] = 2;
+  dbHeader[19] = 2;
+  const wal = new Uint8Array(32 + 24 + 4096);
+  const wv = new DataView(wal.buffer);
+  wv.setUint32(0, 0x377f0682, false);
+  wv.setUint32(4, 3007000, false);
+  wv.setUint32(8, 4096, false);
+  wv.setUint32(16, 1, false);
+  wv.setUint32(20, 2, false);
+  // Compute valid LE checksums for WAL header + 1 malicious frame claiming 0x00ffffff pages (~68 GB)
+  const csum = (bytes, off, len, s0, s1) => {
+    const v = new DataView(bytes.buffer, bytes.byteOffset + off, len);
+    for (let i = 0; i + 8 <= len; i += 8) {
+      s0 = (s0 + v.getUint32(i, true) + s1) >>> 0;
+      s1 = (s1 + v.getUint32(i + 4, true) + s0) >>> 0;
+    }
+    return [s0, s1];
+  };
+  const [h0, h1] = csum(wal, 0, 24, 0, 0);
+  wv.setUint32(24, h0, false);
+  wv.setUint32(28, h1, false);
+  wv.setUint32(32, 1, false); // pageNumber = 1
+  wv.setUint32(36, 0x00ffffff, false); // dbSizeAfterCommit = ~68 GB!
+  wv.setUint32(40, 1, false);
+  wv.setUint32(44, 2, false);
+  const [t0, t1] = csum(wal, 32, 8, h0, h1);
+  const [f0, f1] = csum(wal, 56, 4096, t0, t1);
+  wv.setUint32(48, f0, false);
+  wv.setUint32(52, f1, false);
+  const merged = mergeSqliteWalBuffers(dbHeader, wal);
+  assert.equal(merged.length, 4096, 'Malicious WAL dbSizeAfterCommit must fall back cleanly instead of OOM');
+  assert.equal(merged[18], 1);
+
+  // 5. Invite URL blocks link-local/cloud metadata hosts & rejects non-object JSON
+  assert.throws(() => normalizeBaseUrl('http://169.254.169.254/latest'), /link-local|metadata/i);
+  assert.throws(() => normalizeBaseUrl('http://metadata.google.internal'), /link-local|metadata/i);
+  assert.throws(() => decodeInviteInput('agyfam://join?d=bnVsbA'), /JSON object/i);
+  assert.throws(() => decodeInviteInput('{invalid'), /Malformed JSON/i);
 });

@@ -10,7 +10,7 @@ process.emitWarning = function (warning, ...args) {
 };
 
 import { execSync, spawn, spawnSync } from 'node:child_process';
-import { rmSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,12 +31,14 @@ import {
   maskEmailHint,
   masterConfigPath,
   normalizePlanTier,
+  normalizeSha256Hex,
   probeLiveQuotaViaAgyCli,
   pushMasterQuotaToServer,
   syncPersonalAccountQuota,
   noteAutoSyncCompleted,
   readLocalActiveEmailHint,
   rememberServerSyncInterval,
+  resolvePowerShellBinary,
   resolveSyncIntervalSeconds,
   readLocalPricingSources,
   readMasterConfig,
@@ -79,7 +81,7 @@ import {
   promptText,
 } from '../src/prompt.mjs';
 
-const CLI_VERSION = '0.6.39';
+const CLI_VERSION = '0.6.40';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 const PACKAGE_ROOT = resolve(dirname(THIS_CLI_PATH), '..', '..', '..');
 
@@ -174,20 +176,92 @@ Privacy guarantee:
   Prompts, replies, code, file paths, and Google credentials are never uploaded to the board.`);
 }
 
+function sanitizeCliText(val, maxLen = 120) {
+  return String(val ?? '')
+    .replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
+    .replace(/[\x00-\x1f\x7f]+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function redactAdminKeyDisplay(key, reveal = false) {
+  const s = String(key || '').trim();
+  if (!s) return '(not saved)';
+  if (reveal) return s;
+  if (s.length <= 10) return '**** (use --reveal-key to show)';
+  return `${s.slice(0, 6)}…${s.slice(-4)} (use --reveal-key to show)`;
+}
+
+function redactHostForJson(host, reveal = false) {
+  if (!host || typeof host !== 'object') return host;
+  if (reveal) return host;
+  const { adminKey, ...rest } = host;
+  return {
+    ...rest,
+    hasAdminKey: Boolean(adminKey),
+    ...(adminKey ? { adminKey: '<redacted>' } : {}),
+  };
+}
+
+function validateBrowserUrl(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s || /[\x00-\x1f\x7f\s"`'<>|^&]/.test(s)) {
+    throw new Error('Refusing to open unsafe or malformed URL in system browser.');
+  }
+  let parsed;
+  try {
+    parsed = new URL(s);
+  } catch {
+    throw new Error('Refusing to open invalid URL in system browser.');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`Refusing to open non-HTTP(S) URL scheme in browser: ${parsed.protocol}`);
+  }
+  return parsed.toString();
+}
+
 function openUrlInSystemBrowser(targetUrl, platform = process.platform) {
+  const safeUrl = validateBrowserUrl(targetUrl);
   if (platform === 'darwin') {
-    const child = spawn('open', [targetUrl], { detached: true, stdio: 'ignore' });
+    const child = spawn('/usr/bin/open', [safeUrl], { detached: true, stdio: 'ignore' });
     child.unref();
     return true;
   }
   if (platform === 'win32') {
-    const child = spawn('cmd', ['/c', 'start', '', targetUrl], { detached: true, stdio: 'ignore', windowsHide: true });
+    const ps = resolvePowerShellBinary({ platform });
+    if (ps) {
+      const child = spawn(
+        ps,
+        ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', 'param($u) Start-Process -FilePath $u', safeUrl],
+        { detached: true, stdio: 'ignore', windowsHide: true },
+      );
+      child.unref();
+      return true;
+    }
+    const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+    const child = spawn(join(sysRoot, 'System32', 'rundll32.exe'), ['url.dll,FileProtocolHandler', safeUrl], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
     child.unref();
     return true;
   }
-  const child = spawn('xdg-open', [targetUrl], { detached: true, stdio: 'ignore' });
+  const child = spawn('xdg-open', [safeUrl], { detached: true, stdio: 'ignore' });
   child.unref();
   return true;
+}
+
+function resolveNpmCliScript() {
+  const execDir = dirname(process.execPath);
+  const candidates = [
+    join(execDir, 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+    join(execDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+  ];
+  for (const c of candidates) {
+    if (existsSync(c)) return c;
+  }
+  return null;
 }
 
 function formatMasterQuotaLine(mq) {
@@ -372,17 +446,25 @@ async function runSyncOnce({
   syncLocalPricingCache({ home, force: false }).catch(() => {});
 
   if (res?.member) {
-    const serverExpected = res.member.expectedEmailHash || '';
+    const prevExpected = normalizeSha256Hex(cfg.expectedEmailHash || '');
+    const serverExpected = normalizeSha256Hex(res.member.expectedEmailHash || '');
+    // Refuse silent downgrade from a bound family account to unbound (`""`); require explicit `agy-family join`.
+    const nextExpected = serverExpected || prevExpected;
+    const bindingChanged = Boolean(serverExpected && prevExpected && serverExpected !== prevExpected);
     if (
       (res.member.id && cfg.memberId !== res.member.id) ||
-      (res.member.expectedEmailHash !== undefined && (cfg.expectedEmailHash || '') !== serverExpected)
+      nextExpected !== prevExpected
     ) {
+      if (bindingChanged) {
+        rmSync(accountLedgerPath(home), { force: true });
+        rmSync(syncedHashesPath(home), { force: true });
+      }
       const updatedCfg = {
         ...cfg,
         deviceId,
         memberId: res.member.id || cfg.memberId,
         memberName: res.member.name || cfg.memberName || '',
-        expectedEmailHash: serverExpected,
+        expectedEmailHash: nextExpected,
       };
       writePrivateJson(clientConfigPath(home), updatedCfg);
       cfg.memberId = updatedCfg.memberId;
@@ -446,6 +528,8 @@ async function runHookCommand(eventArg) {
       return;
     }
     if (eventArg === 'statusline') {
+      const slDepth = Number(process.env.AGY_FAMILY_STATUSLINE_DEPTH || 0) || 0;
+      if (slDepth >= 2) return;
       const home = homedir();
       let capturedRes = { captured: false, matchedMaster: false, quota: null };
       try {
@@ -505,6 +589,7 @@ async function runHookCommand(eventArg) {
             encoding: 'utf8',
             timeout: 8_000,
             stdio: ['pipe', 'pipe', 'ignore'],
+            env: { ...process.env, AGY_FAMILY_STATUSLINE_DEPTH: String(slDepth + 1) },
           });
           if (out) process.stdout.write(out);
           return;
@@ -1159,10 +1244,10 @@ async function main() {
           ? `Weekly Quota Used ${s.poolUsedPct ?? 0}% · Ref $${Number(s.totalUsd || 0).toFixed(2)}`
           : `Ref $${Number(s.totalUsd || 0).toFixed(2)}`;
     console.log(
-      `${board.boardTitle} (${board.period}) — Online ${s.onlineCount}/${s.memberCount} (limit ${s.maxMembers || 6}) · ${headerExtra}`,
+      `${sanitizeCliText(board.boardTitle, 60)} (${sanitizeCliText(board.period, 20)}) — Online ${s.onlineCount}/${s.memberCount} (limit ${s.maxMembers || 6}) · ${headerExtra}`,
     );
     const mqLine = formatMasterQuotaLine(board.masterSubscriptionQuota);
-    if (mqLine) console.log(`  ${mqLine}`);
+    if (mqLine) console.log(`  ${sanitizeCliText(mqLine, 200)}`);
     for (const m of board.members || []) {
       const role = m.role === 'manager' ? ' [Master]' : '';
       const qStatus = m.quotaStatus || 'ok';
@@ -1176,31 +1261,64 @@ async function main() {
       const shareStr = `${Number(m.sharePct || 0).toFixed(1)}%`.padStart(6);
       const quotaStr = `quota ${Number(m.quotaPct ?? 100).toFixed(1)}%`.padEnd(13);
       console.log(
-        `  ${(m.name + role).padEnd(18)} ${shareStr} (${quotaStr} · ref $${Number(m.usedUsd || 0).toFixed(2)})  ${m.online ? 'online' : 'offline'}${acctFlag}${flag}`,
+        `  ${(sanitizeCliText(m.name, 40) + role).padEnd(18)} ${shareStr} (${quotaStr} · ref $${Number(m.usedUsd || 0).toFixed(2)})  ${m.online ? 'online' : 'offline'}${acctFlag}${flag}`,
       );
     }
     return;
   }
 
   if (cmd === 'leave') {
-    rmSync(clientConfigPath(), { force: true });
-    rmSync(syncedHashesPath(), { force: true });
-    rmSync(accountLedgerPath(), { force: true });
-    rmSync(lastResultPath(), { force: true });
+    const cfgDir = configBaseDir();
+    for (const f of [
+      'client.json',
+      'synced-hashes.json',
+      'account-ledger.json',
+      'last-result.json',
+      'last-payload.json',
+      'last-reminder.json',
+    ]) {
+      rmSync(join(cfgDir, f), { force: true });
+    }
     console.log('✓ Disconnected from family group and removed local invite token.');
     return;
   }
 
   if (cmd === 'uninstall') {
+    const purgeHosts = args.includes('--purge-hosts');
     uninstallAntigravityIntegration();
     uninstallStatusLineTap();
     removeMasterConfig();
-    rmSync(clientConfigPath(), { force: true });
-    rmSync(syncedHashesPath(), { force: true });
-    rmSync(accountLedgerPath(), { force: true });
-    rmSync(lastResultPath(), { force: true });
-    rmSync(scanCachePath(), { force: true });
-    console.log('✓ Removed agy-family hook, /family skill, and local credentials.');
+    const cfgDir = configBaseDir();
+    for (const f of [
+      'client.json',
+      'synced-hashes.json',
+      'account-ledger.json',
+      'last-result.json',
+      'last-payload.json',
+      'last-reminder.json',
+      'scan-cache.json',
+      'active-account.json',
+      'auto-sync.json',
+      'sync-schedule.json',
+      'cloud-quota-backoff.json',
+      'quota-probe.json',
+      'last-master-push.json',
+      'last-member-quota-push.json',
+      'pricing-cache.json',
+    ]) {
+      rmSync(join(cfgDir, f), { force: true });
+    }
+    const hadHosts = existsSync(hostConfigPath()) || existsSync(hostsRegistryPath());
+    if (purgeHosts) {
+      rmSync(hostConfigPath(), { force: true });
+      rmSync(hostsRegistryPath(), { force: true });
+      console.log('✓ Removed agy-family hook, /family skill, member credentials, and saved host admin keys.');
+    } else {
+      console.log('✓ Removed agy-family hook, /family skill, and local member credentials.');
+      if (hadHosts) {
+        console.log('ℹ Saved hosted-board admin keys (host.json / hosts.json) were preserved. Pass "--purge-hosts" to delete them too.');
+      }
+    }
     return;
   }
 
@@ -1208,21 +1326,22 @@ async function main() {
     const alsoDeploy = args.includes('--server') || args.includes('--deploy');
     const isWin = process.platform === 'win32';
     console.log(`Updating agy-family (current v${CLI_VERSION}) via npm...`);
-    const installRes = spawnSync('npm', ['install', '-g', 'agy-family@latest'], {
-      stdio: 'inherit',
-      shell: isWin,
-    });
+    const npmCli = resolveNpmCliScript();
+    const installRes = npmCli
+      ? spawnSync(process.execPath, [npmCli, 'install', '-g', 'agy-family@latest'], { stdio: 'inherit' })
+      : spawnSync(isWin ? 'npm.cmd' : 'npm', ['install', '-g', 'agy-family@latest'], {
+          stdio: 'inherit',
+          shell: isWin,
+        });
     if (installRes.status !== 0) {
       console.error('✗ Failed to upgrade agy-family via npm. Try running manually:\n  npm i -g agy-family@latest && agy-family hook on');
       process.exit(installRes.status || 1);
     }
     console.log('\nRefreshing Antigravity hooks & /family skill...');
-    const hookRes = spawnSync('agy-family', ['hook', 'on'], {
+    const hookRes = spawnSync(process.execPath, [THIS_CLI_PATH, 'hook', 'on'], {
       stdio: 'inherit',
-      shell: isWin,
     });
     if (hookRes.status !== 0) {
-      // Fallback to current process installation helper if PATH didn't refresh yet
       installAntigravityIntegration({ executable: process.execPath, cliPath: THIS_CLI_PATH });
     }
     const hosted = resolveHostEntry('');
@@ -1231,7 +1350,7 @@ async function main() {
         console.log('\nℹ No hosted Cloudflare board found locally (skipping --server deploy).');
       } else {
         console.log('\nUpgrading hosted Cloudflare Workers board...');
-        const depRes = spawnSync('agy-family', ['deploy'], { stdio: 'inherit', shell: isWin });
+        const depRes = spawnSync(process.execPath, [THIS_CLI_PATH, 'deploy'], { stdio: 'inherit' });
         if (depRes.status !== 0) process.exit(depRes.status || 1);
       }
     } else if (hosted) {
@@ -1350,7 +1469,11 @@ async function main() {
 
     console.log(`\n✓ Deployed agy-family v${CLI_VERSION} to Cloudflare Workers + D1!`);
     console.log(`  Board URL  : ${res.url}`);
-    console.log(`  Admin Key  : ${res.adminKey}`);
+    if (res.secretUpdated) {
+      console.log(`  Admin Key  : ${res.adminKey}`);
+    } else {
+      console.log(`  Admin Key  : ${redactAdminKeyDisplay(res.adminKey, false)}`);
+    }
     console.log(`  D1 DB      : ${res.databaseName} (${res.databaseId})`);
     console.log(`  Host Saved : ${res.hostConfigPath}`);
     if (res.pricingSync?.ok) {
@@ -1411,8 +1534,8 @@ async function main() {
     if (openAfter) {
       try {
         const ticket = await requestWebLoginTicket({ url: res.url, adminKey: res.adminKey, ttlSec: 60 });
-        if (ticket?.loginUrl) {
-          openUrlInSystemBrowser(ticket.loginUrl);
+        if (ticket?.enterUrl) {
+          openUrlInSystemBrowser(ticket.enterUrl);
           console.log(`\n✓ Opened family board in your browser (auto-unlocked as Family Manager).`);
         }
       } catch {
@@ -1706,10 +1829,20 @@ async function main() {
 
   if (cmd === 'host') {
     const action = (args[1] || 'show').toLowerCase();
+    const revealKey = args.includes('--reveal-key');
     if (action === 'ls' || action === 'list') {
       const reg = readHostsRegistry();
       if (args.includes('--json')) {
-        console.log(JSON.stringify(reg, null, 2));
+        console.log(
+          JSON.stringify(
+            {
+              ...reg,
+              hosts: (reg.hosts || []).map((h) => redactHostForJson(h, revealKey)),
+            },
+            null,
+            2,
+          ),
+        );
         return;
       }
       if (reg.hosts.length === 0) {
@@ -1810,14 +1943,14 @@ async function main() {
       return;
     }
     if (args.includes('--json')) {
-      console.log(JSON.stringify(cfg, null, 2));
+      console.log(JSON.stringify(redactHostForJson(cfg, revealKey), null, 2));
       return;
     }
     console.log(`Hosted Family Group${reg.hosts.length > 1 ? ` (${cfg.id === reg.active ? 'active' : 'saved'}, ${reg.hosts.length} total)` : ''}:`);
     console.log(`  Name / ID  : ${cfg.id || cfg.workerName || 'agy-family'}`);
     console.log(`  Provider   : ${cfg.provider || 'cloudflare'}`);
     console.log(`  Board URL  : ${cfg.url || '(unknown)'}`);
-    console.log(`  Admin Key  : ${cfg.adminKey || '(not saved)'}`);
+    console.log(`  Admin Key  : ${redactAdminKeyDisplay(cfg.adminKey, revealKey)}`);
     if (cfg.workerName) console.log(`  Worker     : ${cfg.workerName}`);
     if (cfg.databaseName) console.log(`  D1 DB      : ${cfg.databaseName}${cfg.databaseId ? ` (${cfg.databaseId})` : ''}`);
     console.log(`  Config     : ${hostConfigPath()}`);

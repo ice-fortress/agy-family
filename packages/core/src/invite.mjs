@@ -22,6 +22,16 @@ function fromBase64Url(b64) {
   return textDecoder.decode(bytes);
 }
 
+const BLOCKED_BOARD_HOST_PATTERNS = [
+  /^metadata$/i,
+  /^metadata\.goog$/i,
+  /^metadata\.google\.internal$/i,
+  /^instance-data$/i,
+  /^169\.254\./,
+  /^fe[89ab][0-9a-f]:/i,
+  /^::ffff:(169\.254\.|a9fe:)/i,
+];
+
 export function normalizeBaseUrl(rawUrl) {
   const s = String(rawUrl || '').trim().replace(/\/+$/, '');
   let parsed;
@@ -35,6 +45,10 @@ export function normalizeBaseUrl(rawUrl) {
   }
   if (parsed.username || parsed.password || parsed.search || parsed.hash) {
     throw new Error('Board URL must be a base URL without credentials, a query, or a fragment.');
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (!host || BLOCKED_BOARD_HOST_PATTERNS.some((re) => re.test(host))) {
+    throw new Error(`Board URL cannot target link-local or cloud metadata host: ${parsed.hostname}`);
   }
   return (parsed.origin + parsed.pathname).replace(/\/+$/, '');
 }
@@ -95,6 +109,9 @@ export function decodeInviteInput(rawInput) {
     } catch {
       throw new Error('Invite URI payload could not be decoded.');
     }
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+      throw new Error('Invite URI payload must be a JSON object.');
+    }
     const viewKey = String(obj.k || obj.viewKey || '').trim();
     const expectedEmailHash = /^[a-f0-9]{64}$/i.test(String(obj.e || obj.expectedEmailHash || '').trim())
       ? String(obj.e || obj.expectedEmailHash).trim().toLowerCase()
@@ -111,7 +128,15 @@ export function decodeInviteInput(rawInput) {
 
   // Format 2: Raw JSON object { url, token }
   if (text.startsWith('{')) {
-    const obj = JSON.parse(text);
+    let obj;
+    try {
+      obj = JSON.parse(text);
+    } catch {
+      throw new Error('Malformed JSON invite payload.');
+    }
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+      throw new Error('Invite payload must be a JSON object.');
+    }
     const viewKey = String(obj.viewKey || obj.k || '').trim();
     const expectedEmailHash = /^[a-f0-9]{64}$/i.test(String(obj.expectedEmailHash || obj.e || '').trim())
       ? String(obj.expectedEmailHash || obj.e).trim().toLowerCase()

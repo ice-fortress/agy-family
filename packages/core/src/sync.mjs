@@ -38,7 +38,10 @@ export function getOrCreateSharedDeviceId({ home = homedir(), fallbackId = '' } 
       ? fallbackId.trim()
       : deriveAnonymousDeviceId();
   try {
-    mkdirSync(dirname(filePath), { recursive: true });
+    mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
+    try {
+      chmodSync(dirname(filePath), 0o700);
+    } catch {}
     writeFileSync(filePath, `${nextId}\n`, { encoding: 'utf8', mode: 0o600 });
     try {
       chmodSync(filePath, 0o600);
@@ -84,7 +87,7 @@ export function diffSyncBuckets(buckets, syncedHashes = null, { fullSync = false
 export async function buildSyncPayload({
   deviceId,
   clientKind = 'cli',
-  clientVersion = '0.6.39',
+  clientVersion = '0.6.40',
   home,
   roots = null,
   sourceFilter = 'all',
@@ -159,14 +162,22 @@ export async function buildSyncPayload({
       : diff.nextSyncedHashes;
 
   const cleanExpected = normalizeSha256Hex(expectedEmailHash);
-  const effectiveReportedHash =
-    diff.buckets.length > 0 && cleanExpected && attr.accountStatus === 'mismatch'
-      ? cleanExpected
-      : detected.emailHash || null;
   const effectiveStatus =
     diff.buckets.length > 0 && cleanExpected && attr.accountStatus === 'mismatch'
       ? 'verified'
       : attr.accountStatus;
+  // On account mismatch, send an opaque non-PII sentinel hash (derived only from the board's own expectedEmailHash)
+  // so the server reliably marks `mismatch` (including older boards) without exposing the member's unrelated personal
+  // account email hash to offline dictionary reversal.
+  const mismatchSentinelHash = cleanExpected
+    ? createHash('sha256').update(`agy-family-mismatch:${cleanExpected}`).digest('hex')
+    : null;
+  const effectiveReportedHash =
+    diff.buckets.length > 0 && cleanExpected && attr.accountStatus === 'mismatch'
+      ? cleanExpected
+      : effectiveStatus === 'mismatch'
+        ? mismatchSentinelHash
+        : detected.emailHash || null;
 
   const rawPlat = typeof process !== 'undefined' ? process.platform : '';
   const platformLabel = rawPlat === 'darwin' ? 'macOS' : rawPlat === 'win32' ? 'Windows' : rawPlat === 'linux' ? 'Linux' : '';
@@ -182,7 +193,7 @@ export async function buildSyncPayload({
     deviceId: String(deviceId || deriveAnonymousDeviceId()).slice(0, 32),
     client: {
       kind: clientKind === 'extension' ? 'extension' : 'cli',
-      version: String(clientVersion || '0.6.39').slice(0, 24),
+      version: String(clientVersion || '0.6.40').slice(0, 24),
       ...(platformLabel ? { platform: platformLabel } : {}),
     },
     account: {
@@ -381,7 +392,35 @@ export async function requestWebLoginTicket({
     if (!res.ok) {
       throw new Error(json?.error || `Ticket request failed (HTTP ${res.status}): ${text.slice(0, 160)}`);
     }
-    return json;
+    if (!json || typeof json !== 'object') {
+      throw new Error('Invalid ticket response from board.');
+    }
+    const ticket = String(json.ticket || '').trim();
+    if (!/^agt_[A-Za-z0-9_-]{16,128}$/.test(ticket)) {
+      throw new Error('Board returned an invalid login ticket format.');
+    }
+    const baseParsed = new URL(base);
+    if (json.enterUrl !== undefined && json.enterUrl !== null && String(json.enterUrl).trim() !== '') {
+      let enterParsed;
+      try {
+        enterParsed = new URL(String(json.enterUrl));
+      } catch {
+        throw new Error('Board returned a malformed login URL.');
+      }
+      if (
+        (enterParsed.protocol !== 'http:' && enterParsed.protocol !== 'https:') ||
+        enterParsed.origin !== baseParsed.origin ||
+        !enterParsed.pathname.endsWith('/auth/enter')
+      ) {
+        throw new Error('Board returned an untrusted login URL outside the configured board origin.');
+      }
+    }
+    const safeEnterUrl = `${base}/auth/enter?t=${encodeURIComponent(ticket)}`;
+    return {
+      ...json,
+      ticket,
+      enterUrl: safeEnterUrl,
+    };
   } finally {
     clearTimeout(timer);
   }

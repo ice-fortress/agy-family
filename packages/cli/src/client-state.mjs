@@ -1,4 +1,5 @@
 // State shared by terminal and slash-command joins and syncs.
+import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -12,8 +13,16 @@ export function clientConfigDir(home = homedir()) {
 }
 
 export function writeJsonAtomic(filePath, data, mode = undefined) {
-  mkdirSync(dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  const dir = dirname(filePath);
+  mkdirSync(dir, { recursive: true, mode: mode ? 0o700 : undefined });
+  if (mode && dir.endsWith(join('.config', 'agy-family'))) {
+    try {
+      chmodSync(dir, 0o700);
+    } catch {
+      // Ignore chmod failures on non-POSIX systems.
+    }
+  }
+  const tmpPath = `${filePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   writeFileSync(tmpPath, `${JSON.stringify(data, null, 2)}\n`, mode ? { encoding: 'utf8', mode } : 'utf8');
   if (mode) {
     try {

@@ -4,12 +4,17 @@ services:
     build: .
     container_name: agy-family
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     ports:
-      - "${PORT:-8787}:8787"
+      - "${BIND_HOST:-127.0.0.1}:${PORT:-8787}:8787"
     environment:
       AGY_FAMILY_ADMIN_KEY: "${AGY_FAMILY_ADMIN_KEY:?Set a random admin key in .env before starting the board}"
       BOARD_TITLE: "${BOARD_TITLE:-Antigravity Family Board}"
       PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-}"
+      TRUST_PROXY: "${TRUST_PROXY:-}"
       BOARD_VIEW_KEY: "${BOARD_VIEW_KEY:-}"
       DEFAULT_DAILY_CAP_USD: "${DEFAULT_DAILY_CAP_USD:-10}"
       DEFAULT_WEEKLY_CAP_USD: "${DEFAULT_WEEKLY_CAP_USD:-50}"

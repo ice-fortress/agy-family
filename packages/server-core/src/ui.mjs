@@ -2697,7 +2697,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.39 · 点击查看更新方式">v0.6.39</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.40 · 点击查看更新方式">v0.6.40</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2893,7 +2893,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono" id="footerVersion">agy-family v0.6.39 · MIT</span>
+    <span class="mono" id="footerVersion">agy-family v0.6.40 · MIT</span>
   </footer>
 </main>
 
@@ -2927,7 +2927,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.39</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.40</div>
       </div>
     </aside>
 
@@ -3296,7 +3296,8 @@ let sortDir = 'desc';
 let chartMode = 'hourly';
 let chartModeManual = false;
 let lastBoardData = null;
-let adminKey = sessionStorage.getItem('agf_admin_key') || '';
+let adminKey = '';
+try { sessionStorage.removeItem('agf_admin_key'); } catch {}
 let isAdminSession = false;
 function hasAdminAuth() {
   return Boolean(adminKey || isAdminSession);
@@ -3528,12 +3529,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.39');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.40');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.39';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.40';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3550,7 +3551,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.39').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.40').replace(/^v/i, '').trim();
   const upgradeCmd = 'npm i -g agy-family@latest && agy-family hook on && agy-family sync';
   if (lang === 'zh') {
     el.innerHTML =
@@ -4396,7 +4397,7 @@ async function loadMemberDetail(memberId, opts) {
 
     const devRows = (d.devices || []).length
       ? '<div class="dev-list">' + d.devices.slice(0, 4).map((dev) => {
-          const shortId = '#' + String(dev.deviceId || '').slice(-4);
+          const shortId = dev.deviceTag || ('#' + String(dev.deviceId || '').replace(/^#/, '').slice(-4));
           const plat = dev.platform || '';
           const devKind = dev.clientKind || d.lastClientKind || '';
           const devVer = dev.clientVersion || d.lastClientVersion || '';
@@ -6684,7 +6685,7 @@ document.getElementById('adminLockBtn').addEventListener('click', async () => {
   isAdminSession = false;
   sessionStorage.removeItem('agf_admin_key');
   if (wasCookieAdmin) {
-    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin', headers: { 'X-Requested-With': 'agy-family' } }).catch(() => {});
   }
   if (lastBoardData?.viewer?.authMode === 'cli-only') {
     location.reload();
@@ -6697,12 +6698,24 @@ document.getElementById('adminLockBtn').addEventListener('click', async () => {
 });
 document.getElementById('adminLoginBtn').addEventListener('click', async () => {
   const btn = document.getElementById('adminLoginBtn');
-  adminKey = document.getElementById('adminKeyInput').value.trim();
+  const enteredKey = document.getElementById('adminKeyInput').value.trim();
   document.getElementById('adminAuthErr').textContent = '';
+  if (!enteredKey) return;
   await withBtnLoading(btn, async () => {
     try {
+      const r = await fetch('/api/auth/admin-session', {
+        method: 'POST',
+        credentials: 'same-origin',
+        redirect: 'error',
+        headers: { 'Content-Type': 'application/json', 'X-Admin-Key': enteredKey, 'X-Requested-With': 'agy-family' },
+        body: '{}',
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+      isAdminSession = true;
+      adminKey = '';
+      document.getElementById('adminKeyInput').value = '';
       await loadAdmin();
-      sessionStorage.setItem('agf_admin_key', adminKey);
     } catch (e) {
       adminKey = '';
       document.getElementById('adminAuthErr').textContent = e.message;

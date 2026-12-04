@@ -4,6 +4,7 @@
 // NEVER reads, stores, or transmits Google OAuth tokens or client secrets.
 
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { accessSync, chmodSync, constants as fsConstants, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -53,8 +54,14 @@ function readJsonSafe(filePath) {
 }
 
 function writeJsonAtomic(filePath, data, mode = 0o600) {
-  mkdirSync(dirname(filePath), { recursive: true });
-  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  const dir = dirname(filePath);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (dir.endsWith(`${join('.config', 'agy-family')}`)) {
+    try {
+      chmodSync(dir, 0o700);
+    } catch {}
+  }
+  const tmp = `${filePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { encoding: 'utf8', mode });
   try {
     renameSync(tmp, filePath);
@@ -268,7 +275,7 @@ export function ingestStatusLineQuotaPayload(payload, { home = homedir(), now = 
   const quotaOut = {
     emailHash: nextSlot.emailHash || '',
     planTier: nextSlot.planTier,
-    accountLabel: (matchedMaster && mCfg?.emailAddress) || nextSlot.accountLabel || mCfg?.maskedEmail || '',
+    accountLabel: nextSlot.accountLabel || (matchedMaster && mCfg?.maskedEmail) || '',
     source: nextSlot.source,
     isMasterExplicit: matchedMaster,
     observedAt: now,
@@ -297,15 +304,20 @@ export function extractLocalSubscriptionQuota({
   let slot = null;
   let isMasterExplicit = false;
 
-  // Priority 1: Explicitly bound Master Account by SHA-256 emailHash
   const mHash = normalizeSha256Hex(mCfg?.emailHash || '');
-  if (mCfg) {
+  const cleanExpected = normalizeSha256Hex(expectedEmailHash);
+  // Only allow master.json to satisfy this board when either no expectedEmailHash is set
+  // or master.json's bound account matches expectedEmailHash. Prevents leaking master quota/email
+  // to an unrelated third-party board!
+  const masterAppliesToBoard = Boolean(mCfg && (!cleanExpected || !mHash || mHash === cleanExpected));
+
+  // Priority 1: Explicitly bound Master Account (when applicable to this board)
+  if (masterAppliesToBoard) {
     slot = (mHash && pickSlot(mHash)) || (!mHash && pickSlot(cache.lastAccountKey)) || (!mHash && pickSlot('default')) || null;
     if (slot) isMasterExplicit = true;
   }
 
   // Priority 2: Expected family member emailHash
-  const cleanExpected = normalizeSha256Hex(expectedEmailHash);
   if (!slot && cleanExpected) {
     slot = pickSlot(cleanExpected);
   }
@@ -325,9 +337,9 @@ export function extractLocalSubscriptionQuota({
   if (!buckets) return null;
 
   return {
-    emailHash: normalizeSha256Hex(slot.emailHash || mHash || cleanExpected || ''),
-    planTier: normalizePlanTier(slot.planTier || slot.tier || mCfg?.planTier || ''),
-    accountLabel: String((isMasterExplicit && mCfg?.emailAddress) || slot.accountLabel || mCfg?.maskedEmail || ''),
+    emailHash: normalizeSha256Hex(slot.emailHash || (isMasterExplicit ? mHash : '') || cleanExpected || ''),
+    planTier: normalizePlanTier(slot.planTier || slot.tier || (isMasterExplicit ? mCfg?.planTier : '') || ''),
+    accountLabel: String(slot.accountLabel || (isMasterExplicit ? mCfg?.maskedEmail : '') || ''),
     source: String(slot.source || 'agy-family-statusline'),
     isMasterExplicit,
     observedAt: obs,
@@ -339,10 +351,21 @@ function shQuote(val) {
   return `'${String(val).replaceAll("'", "'\\''")}'`;
 }
 
+export function buildWindowsNodeInvocation(executable, argsTail) {
+  const exe = String(executable || '').trim();
+  if (!exe || /["\r\n&|<>^%]/.test(exe)) {
+    throw new Error('Invalid Node.js executable path for Windows command.');
+  }
+  return /\s/.test(exe) ? `call "${exe}" ${argsTail}` : `${exe} ${argsTail}`;
+}
+
 export function buildStatusLineTapCommand(executable, cliPath, platform = process.platform) {
   if (platform === 'win32') {
     const encoded = Buffer.from(pathToFileURL(cliPath).href).toString('base64');
-    return `node -e "process.argv.push('hook-run','statusline');import(Buffer.from('${encoded}','base64').toString())"`;
+    return buildWindowsNodeInvocation(
+      executable,
+      `-e "process.argv.push('hook-run','statusline');import(Buffer.from('${encoded}','base64').toString())"`,
+    );
   }
   return `${shQuote(executable)} ${shQuote(cliPath)} hook-run statusline`;
 }
@@ -883,7 +906,8 @@ export const WIN_CONPTY_PROBE_PS1 = [
   '      if (hPC != IntPtr.Zero) { try { ClosePseudoConsole(hPC); } catch {} }',
   '      if (pi.dwProcessId > 0) {',
   '        try {',
-  '          ProcessStartInfo k = new ProcessStartInfo("taskkill.exe", "/PID " + pi.dwProcessId + " /T /F");',
+  '          string taskkillPath = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "taskkill.exe");',
+  '          ProcessStartInfo k = new ProcessStartInfo(taskkillPath, "/PID " + pi.dwProcessId + " /T /F");',
   '          k.CreateNoWindow = true; k.UseShellExecute = false;',
   '          Process kp = Process.Start(k);',
   '          if (kp != null) { kp.WaitForExit(2000); kp.Dispose(); }',
@@ -907,8 +931,10 @@ export const WIN_CONPTY_PROBE_PS1 = [
   "'@",
   '  Add-Type -TypeDefinition $cs -Language CSharp',
   '}',
+  'if ($AgyBin -match "[\\r\\n\\x00`"&|<>^%]" -or $SettingsFile -match "[\\r\\n\\x00`"&|<>^%]") { exit 2 }',
+  '$cmdExe = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::System)) "cmd.exe"',
   'if ($AgyBin -match "\\.(cmd|bat)$") {',
-  '  $cmdLine = "cmd.exe /c `"`"" + $AgyBin + "`" --settings `"" + $SettingsFile + "`"`""',
+  '  $cmdLine = "`"" + $cmdExe + "`" /d /c `"`"" + $AgyBin + "`" --settings `"" + $SettingsFile + "`"`""',
   '} else {',
   '  $cmdLine = "`"" + $AgyBin + "`" --settings `"" + $SettingsFile + "`""',
   '}',
@@ -998,11 +1024,11 @@ export async function probeLiveQuotaViaAgyCli({
         { encoding: 'utf8', mode: 0o700 },
       );
 
-      // On Windows `agy` runs statusLine via `cmd /c`: `node "<script>"` (with node dir prepended to PATH)
-      // avoids `cmd /c`'s outer-quote stripping quirk even when user profile paths contain spaces.
+      // On Windows `agy` runs statusLine via `cmd /c`: using `call "<absNode>" "<script>"` (or `<absNode> "<script>"`)
+      // avoids both CWD `node.exe` hijacking and `cmd /c`'s outer-quote stripping quirk when paths contain spaces.
       const statusLineCmd =
         platform === 'win32'
-          ? `node "${capScript}"`
+          ? buildWindowsNodeInvocation(executable, `"${capScript}"`)
           : `${shQuote(executable)} ${shQuote(capScript)}`;
       writeFileSync(
         settingsFile,

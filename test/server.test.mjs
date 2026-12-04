@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import net from 'node:net';
 import test from 'node:test';
 import { createApp } from '../packages/server-core/src/index.mjs';
 import { renderDashboardHtml } from '../packages/server-core/src/ui.mjs';
+import { dispatchWebhook, validateWebhookUrl } from '../packages/server-core/src/webhooks.mjs';
 import { createSqliteAdapter } from '../packages/server-node/src/db-sqlite.mjs';
 import { startNodeServer } from '../packages/server-node/src/server.mjs';
 
@@ -645,10 +647,12 @@ test('Enhanced board insights: dailyTrend, cache efficiency, cycle pacing, credi
   assert.equal(cliOnly.members.find((m) => m.name === 'Bob').usedUsd, 0);
   assert.ok(cliOnly.members.find((m) => m.name === 'Alice').usedUsd > 0);
 
-  // Member detail includes devices[] and tokensBreakdown
+  // Member detail includes devices[] (masked to short #xxxx tag) and tokensBreakdown
   const detail = await (await req(`/api/board/member/${alice.member.id}?period=7d`)).json();
   assert.equal(detail.devices.length, 1);
-  assert.equal(detail.devices[0].deviceId, 'dev_alice_mac');
+  assert.equal(detail.devices[0].deviceId, '#_mac');
+  assert.equal(detail.devices[0].deviceTag, '#_mac');
+  assert.equal(JSON.stringify(detail).includes('dev_alice_mac'), false);
   assert.equal(detail.tokensBreakdown.cacheHitPct, 90);
   assert.ok(detail.tokensBreakdown.cacheSavedUsd > 20);
 
@@ -1239,12 +1243,16 @@ test('device & IP telemetry: masks IP by default on board and detail, and honors
   const detailStr = JSON.stringify(detail);
   assert.equal(detailStr.includes('203.0.113.42'), false);
   assert.equal(detailStr.includes('8a2e:370:7334'), false);
+  assert.equal(detailStr.includes('dev_macbook_abcd'), false);
+  assert.equal(detailStr.includes('dev_winpc_9876'), false);
   assert.equal(detail.devices.length, 2);
-  const pubMac = detail.devices.find((d) => d.deviceId === 'dev_macbook_abcd');
-  const pubWin = detail.devices.find((d) => d.deviceId === 'dev_winpc_9876');
+  const pubMac = detail.devices.find((d) => d.deviceTag === '#abcd');
+  const pubWin = detail.devices.find((d) => d.deviceTag === '#9876');
+  assert.equal(pubMac.deviceId, '#abcd');
   assert.equal(pubMac.maskedIp, '203.0.*.*');
   assert.equal(pubMac.country, 'US');
   assert.equal(pubMac.platform, 'macOS');
+  assert.equal(pubWin.deviceId, '#9876');
   assert.equal(pubWin.maskedIp, '2001:db8:*:*');
   assert.equal(pubWin.country, 'JP');
   assert.equal(pubWin.platform, 'Windows');
@@ -1260,8 +1268,8 @@ test('device & IP telemetry: masks IP by default on board and detail, and honors
   assert.ok(['203.0.113.42', '2001:db8:85a3::8a2e:370:7334'].includes(pubRowOpen.lastMaskedIp));
 
   const detailOpen = await (await req(`/api/board/member/${created.member.id}?period=today`)).json();
-  assert.equal(detailOpen.devices.find((d) => d.deviceId === 'dev_macbook_abcd').maskedIp, '203.0.113.42');
-  assert.equal(detailOpen.devices.find((d) => d.deviceId === 'dev_winpc_9876').maskedIp, '2001:db8:85a3::8a2e:370:7334');
+  assert.equal(detailOpen.devices.find((d) => d.deviceTag === '#abcd').maskedIp, '203.0.113.42');
+  assert.equal(detailOpen.devices.find((d) => d.deviceTag === '#9876').maskedIp, '2001:db8:85a3::8a2e:370:7334');
 
   // 4. Deleting member cleans up member_devices rows
   const delRes = await req(`/api/admin/members/${created.member.id}`, { method: 'DELETE', headers: adminHeaders });
@@ -2681,4 +2689,247 @@ test('anti-tamper noise suppression: minor bucket/odometer drift preserves MAX s
   });
   const ovDel = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
   assert.equal(ovDel.integrityEvents.filter((e) => e.kind === 'odometer.shrink').length, 1);
+});
+
+test('security audit v0.6.40: admin session key binding, no cookie self-renewal, /auth/me & /sync rate limits, zero-token estUsd & model cap, HSTS, and UI sessionStorage removal', async () => {
+  const db = createSqliteAdapter(':memory:');
+  const now = Date.UTC(2026, 11, 3, 12, 0, 0);
+  const app1 = createApp({
+    db,
+    adminKey: 'admin-key-v1',
+    publicBaseUrl: 'https://sec.example.com',
+    nowFn: () => now,
+  });
+  const req1 = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app1(
+      new Request(`https://sec.example.com${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+
+  // 1. Mint admin cookie via /api/auth/admin-session with direct X-Admin-Key
+  const loginRes = await req1('/api/auth/admin-session', {
+    method: 'POST',
+    headers: { 'X-Admin-Key': 'admin-key-v1', 'X-Requested-With': 'agy-family' },
+    body: {},
+  });
+  assert.equal(loginRes.status, 200);
+  assert.ok((loginRes.headers.get('strict-transport-security') || '').includes('max-age='));
+  const adminCookie = (loginRes.headers.get('set-cookie') || '').split(';')[0];
+  assert.ok(adminCookie.startsWith('agf_session='));
+
+  // 2. Existing admin cookie CANNOT self-renew via /api/auth/admin-session (401)
+  const selfRenew = await req1('/api/auth/admin-session', {
+    method: 'POST',
+    headers: { Cookie: adminCookie, 'X-Requested-With': 'agy-family', 'CF-Connecting-IP': '198.51.100.10' },
+    body: {},
+  });
+  assert.equal(selfRenew.status, 401);
+
+  // 3. Rotating AGY_FAMILY_ADMIN_KEY immediately invalidates existing admin session cookie
+  assert.equal((await req1('/api/admin/overview', { headers: { Cookie: adminCookie } })).status, 200);
+  const app2 = createApp({
+    db,
+    adminKey: 'admin-key-v2-rotated',
+    publicBaseUrl: 'https://sec.example.com',
+    nowFn: () => now,
+  });
+  const rotatedOv = await app2(
+    new Request('https://sec.example.com/api/admin/overview', {
+      headers: { Cookie: adminCookie, 'CF-Connecting-IP': '198.51.100.11' },
+    }),
+  );
+  assert.equal(rotatedOv.status, 401);
+
+  // 4. Brute force on GET /api/auth/me with wrong X-Admin-Key hits 429
+  for (let i = 0; i < 5; i++) {
+    const r = await req1('/api/auth/me', {
+      headers: { 'X-Admin-Key': `wrong-${i}`, 'CF-Connecting-IP': '198.51.100.20' },
+    });
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).authenticated, false);
+  }
+  const meLocked = await req1('/api/auth/me', {
+    headers: { 'X-Admin-Key': 'wrong-6', 'CF-Connecting-IP': '198.51.100.20' },
+  });
+  assert.equal(meLocked.status, 429);
+  assert.ok(Number(meLocked.headers.get('retry-after')) > 0);
+
+  // 5. Brute force on POST /api/sync with invalid Bearer hits 429
+  for (let i = 0; i < 5; i++) {
+    const r = await req1('/api/sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer bogus-${i}`, 'CF-Connecting-IP': '198.51.100.21' },
+      body: { deviceId: 'd1', buckets: [] },
+    });
+    assert.equal(r.status, 401);
+  }
+  const syncLocked = await req1('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer bogus-6', 'CF-Connecting-IP': '198.51.100.21' },
+    body: { deviceId: 'd1', buckets: [] },
+  });
+  assert.equal(syncLocked.status, 429);
+
+  // 6. Malformed %ZZ path returns 400 (not 500)
+  const badPct = await req1('/api/board/member/%ZZ');
+  assert.equal(badPct.status, 400);
+
+  // 7. POST /api/sync rejects zero-token estUsd poisoning, caps unknown models, and forces source='sync'
+  const mem = await (
+    await req1('/api/admin/members', {
+      method: 'POST',
+      headers: { 'X-Admin-Key': 'admin-key-v1' },
+      body: { name: 'PoisonTest', role: 'manager' },
+    })
+  ).json();
+  // Set an admin manual quota at now + 10s
+  await req1('/api/admin/master-quota', {
+    method: 'POST',
+    headers: { 'X-Admin-Key': 'admin-key-v1' },
+    body: { geminiWeeklyPct: 88, source: 'manual', observedAt: now + 10_000 },
+  });
+
+  const manyModels = Array.from({ length: 20 }, (_, idx) => ({
+    hourMs: now,
+    source: 'cli',
+    model: `CustomUnknownModel-${idx}`,
+    inputTokens: 1_000,
+    outputTokens: 100,
+    cacheReadTokens: 0,
+    steps: 1,
+  }));
+  const syncRes = await (
+    await req1('/api/sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${mem.token}`, 'CF-Connecting-IP': '198.51.100.22' },
+      body: {
+        deviceId: 'dev_sec_1',
+        buckets: [
+          {
+            hourMs: now,
+            source: 'cli',
+            model: 'Gemini 4 Neon',
+            inputTokens: 0,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            steps: 1,
+            estUsd: 999999,
+          },
+          ...manyModels,
+        ],
+        subscriptionQuota: {
+          geminiWeeklyPct: 1,
+          source: 'manual',
+          observedAt: now - 60_000,
+        },
+      },
+    })
+  ).json();
+  assert.equal(syncRes.ok, true);
+  const board = await (await req1('/api/board?period=today')).json();
+  assert.ok(board.summary.totalUsd < 1, `Zero-token estUsd must not poison totals (got ${board.summary.totalUsd})`);
+  assert.ok(board.modelBreakdown.length <= 14, `Unknown model cardinality must be capped (got ${board.modelBreakdown.length})`);
+  // Older client sync with spoofed source='manual' MUST NOT overwrite newer admin manual quota (88%)
+  assert.equal(board.masterSubscriptionQuota.gemini.weeklyPct, 88);
+
+  // 8. Dashboard UI no longer persists agf_admin_key in sessionStorage
+  const html = renderDashboardHtml({ boardTitle: 'Test' });
+  assert.equal(html.includes("sessionStorage.setItem('agf_admin_key'"), false);
+
+  db.close();
+});
+
+test('security audit v0.6.40: webhook SSRF bypass matrix (IPv6-mapped, trailing dot, CGNAT, creds, non-443, redirects, 8KB cap)', async () => {
+  const blockedUrls = [
+    'https://[::ffff:127.0.0.1]/hook',
+    'https://[::ffff:169.254.169.254]/latest/meta-data/',
+    'https://[::]/hook',
+    'https://[::1]/hook',
+    'https://[64:ff9b::7f00:1]/hook',
+    'https://[fe80::1]/hook',
+    'https://[fc00::1]/hook',
+    'https://localhost./hook',
+    'https://metadata.google.internal./computeMetadata/v1/',
+    'https://metadata.goog/computeMetadata/v1/',
+    'https://100.64.0.1/hook',
+    'https://user:pass@open.feishu.cn/open-apis/bot/v2/hook/abc',
+    'https://open.feishu.cn:8443/open-apis/bot/v2/hook/abc',
+  ];
+  for (const u of blockedUrls) {
+    assert.equal(validateWebhookUrl(u).ok, false, `Expected SSRF block for ${u}`);
+  }
+  assert.equal(validateWebhookUrl('https://open.feishu.cn/open-apis/bot/v2/hook/abc').ok, true);
+
+  let seenRedirect = '';
+  const redirectRes = await dispatchWebhook({
+    url: 'https://open.feishu.cn/open-apis/bot/v2/hook/abc',
+    title: 't',
+    message: 'm',
+    fetchFn: async (_u, init) => {
+      seenRedirect = init.redirect;
+      return new Response('', { status: 302, headers: { Location: 'http://127.0.0.1/' } });
+    },
+  });
+  assert.equal(seenRedirect, 'error');
+  assert.equal(redirectRes.sent, false);
+
+  // Huge webhook response is truncated safely to <= 8KB without hanging/OOM
+  const bigRes = await dispatchWebhook({
+    url: 'https://hooks.example.com/notify',
+    title: 't',
+    message: 'm',
+    fetchFn: async () => new Response('x'.repeat(200_000), { status: 500 }),
+  });
+  assert.equal(bigRes.sent, false);
+  assert.ok(bigRes.error.length <= 200);
+});
+
+test('security audit v0.6.40: server-node rejects // protocol-relative URLs and ignores spoofed proxy IP headers by default', async () => {
+  const srv = await startNodeServer({
+    dbPath: ':memory:',
+    port: 0,
+    host: '127.0.0.1',
+    adminKey: 'node-sec-key',
+  });
+  try {
+    // 1. Raw HTTP request with protocol-relative //evil.com path MUST return 400
+    const rawStatus = await new Promise((resolveDone, rejectDone) => {
+      const sock = net.createConnection({ host: '127.0.0.1', port: srv.port }, () => {
+        sock.write('GET //evil.com/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n');
+      });
+      let data = '';
+      sock.on('data', (c) => {
+        data += c.toString('utf8');
+      });
+      sock.on('end', () => resolveDone(data.split('\r\n')[0]));
+      sock.on('error', rejectDone);
+    });
+    assert.ok(rawStatus.includes('400'), `Expected 400 for //evil.com path, got: ${rawStatus}`);
+
+    // 2. Spoofed CF-Connecting-IP / X-Forwarded-For headers CANNOT bypass admin rate limit when TRUST_PROXY is off
+    const base = `http://127.0.0.1:${srv.port}`;
+    for (let i = 0; i < 5; i++) {
+      const r = await fetch(`${base}/api/admin/overview`, {
+        headers: {
+          'X-Admin-Key': `wrong-${i}`,
+          'CF-Connecting-IP': `198.51.100.${i + 1}`,
+          'X-Forwarded-For': `203.0.113.${i + 1}`,
+        },
+      });
+      assert.equal(r.status, 401);
+    }
+    const locked = await fetch(`${base}/api/admin/overview`, {
+      headers: {
+        'X-Admin-Key': 'wrong-final',
+        'CF-Connecting-IP': '198.51.100.99',
+        'X-Forwarded-For': '203.0.113.99',
+      },
+    });
+    assert.equal(locked.status, 429, 'Spoofed proxy headers must not reset per-IP rate limit');
+  } finally {
+    await srv.close();
+  }
 });

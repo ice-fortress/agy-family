@@ -40,7 +40,15 @@ test('CLI credentials follow the complete selected board URL and explicit keys w
   const server = createServer((req, res) => {
     requests.push({ path: req.url, headers: req.headers });
     res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify({ ok: true, summary: {}, members: [], scope: 'member', enterUrl: 'test link' }));
+    res.end(
+      JSON.stringify({
+        ok: true,
+        summary: {},
+        members: [],
+        scope: 'member',
+        ticket: 'agt_0123456789abcdef0123456789abcdef',
+      }),
+    );
   });
   await new Promise((ready) => server.listen(0, '127.0.0.1', ready));
   t.after(() => new Promise((done) => server.close(done)));
@@ -80,7 +88,14 @@ test('board API clients disallow redirects on every authenticated request', asyn
   const fetchFn = async (_url, options) => {
     calls++;
     assert.equal(options.redirect, 'error');
-    return Response.json({ authenticated: true, memberId: 'member', expectedEmailHash: null, ok: true, acceptedBuckets: 0 });
+    return Response.json({
+      authenticated: true,
+      memberId: 'member',
+      expectedEmailHash: null,
+      ok: true,
+      acceptedBuckets: 0,
+      ticket: 'agt_0123456789abcdef0123456789abcdef',
+    });
   };
   const opts = { url: 'https://board.test/group', token: 'fixture-member', adminKey: 'fixture-admin', fetchFn };
   await adminApiRequest({ ...opts, path: '/api/admin/overview' });

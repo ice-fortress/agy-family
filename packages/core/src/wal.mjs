@@ -11,6 +11,7 @@ const WAL_MAGIC_BE = 0x377f0683;
 const WAL_FORMAT_VERSION = 3007000;
 const WAL_HEADER_SIZE = 32;
 const WAL_FRAME_HEADER_SIZE = 24;
+const MAX_WAL_OUTPUT_BYTES = 256 * 1024 * 1024;
 
 function readU32(view, offset, littleEndian) {
   return view.getUint32(offset, littleEndian);
@@ -141,7 +142,18 @@ export function mergeSqliteWalBuffers(dbBytes, walBytes) {
     return copy;
   }
 
+  const maxAllowedOutBytes = Math.min(
+    MAX_WAL_OUTPUT_BYTES,
+    Math.max(dbBytes.length, 0) + walBytes.length + pageSize * 16,
+  );
   const outLen = Math.max(finalDbPages * pageSize, pageSize);
+  if (!Number.isSafeInteger(outLen) || outLen <= 0 || outLen > maxAllowedOutBytes) {
+    if (!hasWalFlag) return dbBytes;
+    const copy = new Uint8Array(dbBytes);
+    copy[18] = 1;
+    copy[19] = 1;
+    return copy;
+  }
   const out = new Uint8Array(outLen);
   out.set(dbBytes.subarray(0, Math.min(dbBytes.length, outLen)), 0);
 

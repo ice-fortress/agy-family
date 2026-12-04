@@ -9,7 +9,9 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -64,8 +66,30 @@ function normalizeHostEntry(raw) {
 }
 
 function writeJsonPrivate(filePath, data) {
-  mkdirSync(dirname(filePath), { recursive: true });
-  writeFileSync(filePath, `${JSON.stringify(data, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+  const dir = dirname(filePath);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (dir.endsWith(join('.config', 'agy-family'))) {
+    try {
+      chmodSync(dir, 0o700);
+    } catch {
+      // Ignore on platforms without POSIX chmod semantics.
+    }
+  }
+  const tmpPath = `${filePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+  writeFileSync(tmpPath, `${JSON.stringify(data, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+  try {
+    chmodSync(tmpPath, 0o600);
+  } catch {
+    // Ignore on platforms without POSIX chmod semantics.
+  }
+  try {
+    renameSync(tmpPath, filePath);
+  } catch (err) {
+    try {
+      rmSync(tmpPath, { force: true });
+    } catch {}
+    throw err;
+  }
   try {
     chmodSync(filePath, 0o600);
   } catch {
@@ -328,7 +352,7 @@ export function buildWranglerConfig({
     d1_databases: [
       {
         binding: 'DB',
-        database_name: String(databaseName || 'agy-family-db').trim(),
+        database_name: sanitizeWorkerName(databaseName, 'agy-family-db'),
         database_id: String(databaseId || '').trim(),
         migrations_dir: 'packages/worker/migrations',
       },
@@ -381,7 +405,7 @@ function resolveNpxCliScript() {
 export function createDefaultWranglerRunner() {
   const npxCli = resolveNpxCliScript();
   return function runWrangler(wranglerArgs, { cwd, input, inheritStdio = false } = {}) {
-    const fullArgs = ['--yes', 'wrangler', ...wranglerArgs];
+    const fullArgs = ['--yes', 'wrangler@4', ...wranglerArgs];
     const spawnOpts = {
       cwd,
       encoding: 'utf8',
@@ -392,7 +416,9 @@ export function createDefaultWranglerRunner() {
     if (npxCli) {
       res = spawnSync(process.execPath, [npxCli, ...fullArgs], spawnOpts);
     } else {
-      res = spawnSync(process.platform === 'win32' ? 'npx.cmd' : 'npx', fullArgs, {
+      const winNpx = join(dirname(process.execPath), 'npx.cmd');
+      const bin = process.platform === 'win32' ? (existsSync(winNpx) ? winNpx : 'npx.cmd') : 'npx';
+      res = spawnSync(bin, fullArgs, {
         ...spawnOpts,
         shell: process.platform === 'win32',
       });
@@ -473,9 +499,12 @@ export async function createMemberInvite({
     body: payload,
     fetchFn,
   });
-  const inviteUri = res.inviteUri || '';
+  const inviteUri = String(res.inviteUri || '').trim();
+  if (inviteUri && !/^agyfam:\/\/join\?d=[A-Za-z0-9_-]{8,4096}$/.test(inviteUri)) {
+    throw new Error('Server returned an invalid invite URI format.');
+  }
   const joinCommand = inviteUri ? `npm i -g agy-family && agy-family join "${inviteUri}"` : '';
-  return { ...res, joinCommand };
+  return { ...res, inviteUri, joinCommand };
 }
 
 export async function deployToCloudflare({
@@ -505,9 +534,10 @@ export async function deployToCloudflare({
     : activeHost;
   const existing = matchedHost || {};
   const finalWorkerName = requestedWorker || sanitizeWorkerName(existing.workerName || 'agy-family');
-  const finalDbName = String(
+  const finalDbName = sanitizeWorkerName(
     databaseName || (existing.workerName === finalWorkerName ? existing.databaseName : '') || `${finalWorkerName}-db`,
-  ).trim();
+    `${finalWorkerName}-db`,
+  );
   const finalTitle = String(boardTitle || existing.boardTitle || 'Antigravity 家庭组').trim();
 
   const explicitAdminKey = String(adminKey || '').trim();
@@ -572,9 +602,13 @@ export async function deployToCloudflare({
     log(`    D1 database_id: ${resolvedDbId}`);
   }
 
-  // Step 3/5: Stage Worker workspace in temp directory & apply D1 migrations
-  const stageDir = join(tmpdir(), `agy-family-deploy-${randomBytes(6).toString('hex')}`);
-  mkdirSync(stageDir, { recursive: true });
+  // Step 3/5: Stage Worker workspace in private temp directory & apply D1 migrations
+  const stageDir = mkdtempSync(join(tmpdir(), 'agy-family-deploy-'));
+  try {
+    chmodSync(stageDir, 0o700);
+  } catch {
+    // Ignore on non-POSIX filesystems.
+  }
   try {
     const wranglerConfig = buildWranglerConfig({
       workerName: finalWorkerName,

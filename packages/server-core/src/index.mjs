@@ -4,7 +4,7 @@
 import { encodeInviteUri } from '../../core/src/invite.mjs';
 import { MAX_BUCKETS_PER_SYNC } from '../../core/src/buckets.mjs';
 import { clampSyncIntervalSeconds } from '../../core/src/sync-interval-policy.mjs';
-import { estimateUsageUsd } from '../../core/src/pricing.mjs';
+import { estimateUsageUsd, isKnownModelRate } from '../../core/src/pricing.mjs';
 import { normalizeModelName } from '../../core/src/protobuf.mjs';
 import { randomId, randomToken, sha256Hex, timingSafeEqualStr } from './crypto.mjs';
 import { ensureSchema, MAX_FAMILY_MEMBERS } from './schema.mjs';
@@ -28,11 +28,14 @@ import {
 import { FAVICON_SVG, renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.6.39';
+export const SERVER_VERSION = '0.6.40';
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
 const MAX_STEPS_PER_BUCKET = 50_000;
+const MAX_UNKNOWN_MODELS_PER_SYNC = 12;
 const BATCH_CHUNK_SIZE = 50;
+const TICKET_TOKEN_RE = /^agt_[a-f0-9]{32,96}$/;
+const SESSION_TOKEN_RE = /^ags_[a-f0-9]{32,96}$/;
 const ALLOWED_SETTINGS_KEYS = new Set([
   'boardTitle',
   'defaultDailyCapUsd',
@@ -78,13 +81,15 @@ function parseCookieValue(request, name) {
   return '';
 }
 
-function isHttpsRequest(request, url) {
+function isHttpsRequest(request, url, publicBaseUrl = '') {
   if (url.protocol === 'https:') return true;
   const proto = (request.headers.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
-  return proto === 'https';
+  if (proto === 'https') return true;
+  if (String(publicBaseUrl || '').trim().toLowerCase().startsWith('https://')) return true;
+  return false;
 }
 
-function buildSessionCookie(value, request, url, maxAgeSec = SESSION_TTL_SEC) {
+function buildSessionCookie(value, request, url, maxAgeSec = SESSION_TTL_SEC, publicBaseUrl = '') {
   const parts = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(value)}`,
     'Path=/',
@@ -92,8 +97,40 @@ function buildSessionCookie(value, request, url, maxAgeSec = SESSION_TTL_SEC) {
     'SameSite=Lax',
     `Max-Age=${Math.max(0, Math.floor(maxAgeSec))}`,
   ];
-  if (isHttpsRequest(request, url)) parts.push('Secure');
+  if (isHttpsRequest(request, url, publicBaseUrl)) parts.push('Secure');
   return parts.join('; ');
+}
+
+function safeDecodeURIComponent(raw) {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw new HttpError(400, 'Malformed URL path encoding.');
+  }
+}
+
+function encodeSessionSnapshot({ memberTokenHash = null, adminKeyHash = null, scope = 'member' }) {
+  if (scope === 'admin') {
+    if (!adminKeyHash) return null;
+    return memberTokenHash ? `${memberTokenHash}|admin:${adminKeyHash}` : `admin:${adminKeyHash}`;
+  }
+  return memberTokenHash || null;
+}
+
+function parseSessionSnapshot(snapshot) {
+  const raw = String(snapshot || '');
+  if (!raw) return { memberTokenHash: null, adminKeyHash: null };
+  if (raw.startsWith('admin:')) {
+    return { memberTokenHash: null, adminKeyHash: raw.slice(6) || null };
+  }
+  const idx = raw.indexOf('|admin:');
+  if (idx >= 0) {
+    return {
+      memberTokenHash: raw.slice(0, idx) || null,
+      adminKeyHash: raw.slice(idx + 7) || null,
+    };
+  }
+  return { memberTokenHash: raw, adminKeyHash: null };
 }
 
 function renderTicketErrorHtml(title, detail) {
@@ -498,8 +535,46 @@ async function maybeAlertMemberQuotaThresholds({
 }
 
 async function readJsonBody(request, maxBytes = 512 * 1024) {
-  const text = await request.text();
-  if (text.length > maxBytes) throw new HttpError(413, 'Request payload too large.');
+  const contentLengthHeader = request.headers.get('content-length');
+  if (contentLengthHeader) {
+    const declared = Number(contentLengthHeader);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      throw new HttpError(413, 'Request payload too large.');
+    }
+  }
+  let text = '';
+  if (request.body && typeof request.body.getReader === 'function') {
+    const reader = request.body.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new HttpError(413, 'Request payload too large.');
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock?.();
+    }
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const c of chunks) {
+      merged.set(c, offset);
+      offset += c.byteLength;
+    }
+    text = new TextDecoder().decode(merged);
+  } else {
+    text = await request.text();
+    if (new TextEncoder().encode(text).byteLength > maxBytes) {
+      throw new HttpError(413, 'Request payload too large.');
+    }
+  }
   if (!text.trim()) return {};
   try {
     return JSON.parse(text);
@@ -581,6 +656,7 @@ export function createApp({
   authRateLimit = { maxFailures: 5, windowMs: 120_000, lockMs: 60_000 },
 } = {}) {
   let migrated = false;
+  const adminKeyHashPromise = adminKey ? sha256Hex(adminKey) : Promise.resolve('');
   async function checkRateLimit(scope, ip, now) {
     if (!authRateLimit || !authRateLimit.maxFailures) return null;
     const row = await db.get('SELECT failures, last_failure_at FROM auth_failures WHERE bucket = ?', [await sha256Hex(`${scope}:${ip}`)]);
@@ -615,10 +691,10 @@ export function createApp({
     }
   }
 
-  async function resolveCallerAuth(request, now) {
+  async function resolveCallerAuth(request, now, { skipHeaderAuth = false } = {}) {
     // 1. Check HttpOnly browser session cookie (`agf_session`)
     const rawCookie = parseCookieValue(request, SESSION_COOKIE_NAME);
-    if (rawCookie) {
+    if (rawCookie && SESSION_TOKEN_RE.test(rawCookie)) {
       try {
         const sHash = await sha256Hex(rawCookie);
         const sess = await db.get(
@@ -626,16 +702,53 @@ export function createApp({
           [sHash, now],
         );
         if (sess) {
-          if (sess.member_id) {
+          const snap = parseSessionSnapshot(sess.token_hash_snapshot);
+          const isAdminScope = sess.scope === 'admin';
+          if (isAdminScope) {
+            const currentAdminHash = await adminKeyHashPromise;
+            const adminValid = Boolean(
+              currentAdminHash && snap.adminKeyHash && (await timingSafeEqualStr(snap.adminKeyHash, currentAdminHash)),
+            );
+            if (!adminValid) {
+              await db.run('DELETE FROM web_sessions WHERE session_hash = ?', [sHash]).catch(() => {});
+            } else if (sess.member_id) {
+              const mem = await db.get('SELECT id, name, role, token_hash, active FROM members WHERE id = ?', [sess.member_id]);
+              if (!mem || !mem.active || (snap.memberTokenHash && mem.token_hash !== snap.memberTokenHash)) {
+                await db.run('DELETE FROM web_sessions WHERE session_hash = ?', [sHash]).catch(() => {});
+              } else {
+                return {
+                  authenticated: true,
+                  via: 'cookie',
+                  scope: 'admin',
+                  isAdmin: true,
+                  memberId: mem.id,
+                  memberName: mem.name,
+                  memberRole: mem.role,
+                  sessionHash: sHash,
+                };
+              }
+            } else {
+              return {
+                authenticated: true,
+                via: 'cookie',
+                scope: 'admin',
+                isAdmin: true,
+                memberId: null,
+                memberName: null,
+                memberRole: null,
+                sessionHash: sHash,
+              };
+            }
+          } else if (sess.member_id) {
             const mem = await db.get('SELECT id, name, role, token_hash, active FROM members WHERE id = ?', [sess.member_id]);
-            if (!mem || !mem.active || (sess.token_hash_snapshot && mem.token_hash !== sess.token_hash_snapshot)) {
+            if (!mem || !mem.active || (snap.memberTokenHash && mem.token_hash !== snap.memberTokenHash)) {
               await db.run('DELETE FROM web_sessions WHERE session_hash = ?', [sHash]).catch(() => {});
             } else {
               return {
                 authenticated: true,
                 via: 'cookie',
-                scope: sess.scope === 'admin' ? 'admin' : 'member',
-                isAdmin: sess.scope === 'admin',
+                scope: 'member',
+                isAdmin: false,
                 memberId: mem.id,
                 memberName: mem.name,
                 memberRole: mem.role,
@@ -643,16 +756,8 @@ export function createApp({
               };
             }
           } else {
-            return {
-              authenticated: true,
-              via: 'cookie',
-              scope: sess.scope === 'admin' ? 'admin' : 'member',
-              isAdmin: sess.scope === 'admin',
-              memberId: null,
-              memberName: null,
-              memberRole: null,
-              sessionHash: sHash,
-            };
+            // Unbound non-admin session with no member_id should never exist; clean it up.
+            await db.run('DELETE FROM web_sessions WHERE session_hash = ?', [sHash]).catch(() => {});
           }
         }
       } catch {
@@ -660,47 +765,86 @@ export function createApp({
       }
     }
 
-    // 2. Check Admin Key header
-    const xAdmin = request.headers.get('x-admin-key') || '';
-    if (adminKey && xAdmin && (await timingSafeEqualStr(xAdmin, adminKey))) {
-      return {
-        authenticated: true,
-        via: 'admin-key',
-        scope: 'admin',
-        isAdmin: true,
-        memberId: null,
-        memberName: null,
-        memberRole: null,
-      };
-    }
+    if (!skipHeaderAuth) {
+      const ip = extractClientIp(request);
 
-    // 3. Check Authorization: Bearer <token> (admin key OR active member token)
-    const bearer = extractBearer(request);
-    if (bearer) {
-      if (adminKey && (await timingSafeEqualStr(bearer, adminKey))) {
-        return {
-          authenticated: true,
-          via: 'admin-key',
-          scope: 'admin',
-          isAdmin: true,
-          memberId: null,
-          memberName: null,
-          memberRole: null,
-        };
+      // 2. Check Admin Key header (rate-limited to stop brute force on /api/auth/me & board routes)
+      const xAdmin = request.headers.get('x-admin-key') || '';
+      if (xAdmin) {
+        const blocked = await checkRateLimit('admin', ip, now);
+        if (blocked) {
+          return {
+            authenticated: false,
+            rateLimited: true,
+            retrySec: blocked.retrySec,
+            via: 'none',
+            scope: 'none',
+            isAdmin: false,
+            memberId: null,
+            memberName: null,
+            memberRole: null,
+          };
+        }
+        if (adminKey && (await timingSafeEqualStr(xAdmin, adminKey))) {
+          await clearAuthFailure('admin', ip);
+          return {
+            authenticated: true,
+            via: 'admin-key',
+            scope: 'admin',
+            isAdmin: true,
+            memberId: null,
+            memberName: null,
+            memberRole: null,
+          };
+        }
+        await recordAuthFailure('admin', ip, now);
       }
-      const mHash = await sha256Hex(bearer);
-      const mem = await db.get('SELECT id, name, role, expected_email_hash FROM members WHERE token_hash = ? AND active = 1', [mHash]);
-      if (mem) {
-        return {
-          authenticated: true,
-          via: 'member-token',
-          scope: 'member',
-          isAdmin: false,
-          memberId: mem.id,
-          memberName: mem.name,
-          memberRole: mem.role,
-          expectedEmailHash: mem.expected_email_hash || null,
-        };
+
+      // 3. Check Authorization: Bearer <token> (admin key OR active member token, rate-limited)
+      const bearer = extractBearer(request);
+      if (bearer) {
+        const blocked = await checkRateLimit('bearer', ip, now);
+        if (blocked) {
+          return {
+            authenticated: false,
+            rateLimited: true,
+            retrySec: blocked.retrySec,
+            via: 'none',
+            scope: 'none',
+            isAdmin: false,
+            memberId: null,
+            memberName: null,
+            memberRole: null,
+          };
+        }
+        if (adminKey && (await timingSafeEqualStr(bearer, adminKey))) {
+          await clearAuthFailure('bearer', ip);
+          return {
+            authenticated: true,
+            via: 'admin-key',
+            scope: 'admin',
+            isAdmin: true,
+            memberId: null,
+            memberName: null,
+            memberRole: null,
+          };
+        }
+        const mHash = await sha256Hex(bearer);
+        const mem = await db.get('SELECT id, name, role, expected_email_hash FROM members WHERE token_hash = ? AND active = 1', [mHash]);
+        if (mem) {
+          await clearAuthFailure('bearer', ip);
+          return {
+            authenticated: true,
+            via: 'member-token',
+            scope: 'member',
+            isAdmin: false,
+            memberId: mem.id,
+            memberName: mem.name,
+            memberRole: mem.role,
+            expectedEmailHash: mem.expected_email_hash || null,
+          };
+        }
+        await recordAuthFailure('bearer', ip, now);
       }
     }
 
@@ -719,11 +863,15 @@ export function createApp({
     if (request.method === 'GET' || request.method === 'HEAD' || request.method === 'OPTIONS') return true;
     if ((request.headers.get('x-requested-with') || '').toLowerCase() === 'agy-family') return true;
     const origin = request.headers.get('origin') || '';
-    if (origin && origin === url.origin) return true;
+    const expectedOrigin = inferPublicOrigin(request, publicBaseUrl);
+    if (origin && (origin === url.origin || origin === expectedOrigin)) {
+      const ct = (request.headers.get('content-type') || '').toLowerCase();
+      if (!ct || ct.includes('application/json')) return true;
+    }
     return false;
   }
 
-  async function requireAdmin(request, now, url = null) {
+  async function requireAdmin(request, now, url = null, { allowCookie = true } = {}) {
     if (!adminKey) {
       return adminJsonRes(
         {
@@ -754,14 +902,16 @@ export function createApp({
     }
 
     // Passwordless admin access via HttpOnly CLI session cookie (with CSRF guard on mutations)
-    const caller = await resolveCallerAuth(request, now);
-    if (caller.via === 'cookie' && caller.isAdmin) {
-      const reqUrl = url || new URL(request.url);
-      if (!hasValidCsrfGuard(request, reqUrl)) {
-        return adminJsonRes({ error: 'Cross-site request blocked.' }, 403);
+    if (allowCookie) {
+      const caller = await resolveCallerAuth(request, now, { skipHeaderAuth: true });
+      if (caller.via === 'cookie' && caller.isAdmin) {
+        const reqUrl = url || new URL(request.url);
+        if (!hasValidCsrfGuard(request, reqUrl)) {
+          return adminJsonRes({ error: 'Cross-site request blocked.' }, 403);
+        }
+        await clearAuthFailure('admin', ip);
+        return null;
       }
-      await clearAuthFailure('admin', ip);
-      return null;
     }
 
     await recordAuthFailure('admin', ip, now);
@@ -770,6 +920,16 @@ export function createApp({
 
   async function requireBoardAccess(request, url, settings, now) {
     const viewer = await resolveCallerAuth(request, now);
+    if (viewer.rateLimited) {
+      return {
+        ok: false,
+        response: adminJsonRes(
+          { error: `Too many failed auth attempts. Retry in ${viewer.retrySec}s.` },
+          429,
+          { 'Retry-After': String(viewer.retrySec) },
+        ),
+      };
+    }
     const accessMode = settings.boardAccessMode === 'cli-only' ? 'cli-only' : 'public';
     const effectiveAuthMode = accessMode === 'cli-only' ? 'cli-only' : settings.boardViewKey ? 'view-key' : 'public';
 
@@ -840,18 +1000,29 @@ export function createApp({
   return async function fetch(request) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, '') || '/';
+    const reqIsHttps = isHttpsRequest(request, url, publicBaseUrl);
+    const withTransportHeaders = (res) => {
+      if (reqIsHttps && res && res.headers && !res.headers.has('Strict-Transport-Security')) {
+        try {
+          res.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+        } catch {
+          // Ignore immutable header sets on synthetic responses.
+        }
+      }
+      return res;
+    };
 
     if (request.method === 'OPTIONS') {
       if (path.startsWith('/api/admin/') || path.startsWith('/api/auth/')) {
-        return new Response(null, { status: 204 });
+        return withTransportHeaders(new Response(null, { status: 204 }));
       }
-      return jsonRes({ ok: true }, 204);
+      return withTransportHeaders(jsonRes({ ok: true }, 204));
     }
 
     await initIfNeeded();
     const now = nowFn();
 
-    try {
+    const handleRequest = async () => {
       // Health check
       if (request.method === 'GET' && path === '/health') {
         return jsonRes({ ok: true, version: SERVER_VERSION, runtime, time: now });
@@ -871,11 +1042,36 @@ export function createApp({
 
       // One-time CLI login ticket redemption -> HttpOnly session cookie -> redirect to clean /
       if (request.method === 'GET' && path === '/auth/enter') {
+        const ip = extractClientIp(request);
+        const blocked = await checkRateLimit('enter', ip, now);
+        if (blocked) {
+          return new Response(
+            renderTicketErrorHtml('尝试次数过多', `登录票据验证失败次数过多，请在 ${blocked.retrySec} 秒后重试。`),
+            {
+              status: 429,
+              headers: {
+                'Content-Type': 'text/html; charset=utf-8',
+                'Cache-Control': 'no-store',
+                'Referrer-Policy': 'no-referrer',
+                'X-Content-Type-Options': 'nosniff',
+                'X-Frame-Options': 'DENY',
+                'Retry-After': String(blocked.retrySec),
+              },
+            },
+          );
+        }
         const rawTicket = (url.searchParams.get('t') || '').trim();
         if (!rawTicket) {
           return htmlRes(
             renderTicketErrorHtml('登录票据缺失', '请在终端运行下方命令重新免密打开家庭组看板：'),
             400,
+          );
+        }
+        if (!TICKET_TOKEN_RE.test(rawTicket)) {
+          await recordAuthFailure('enter', ip, now);
+          return htmlRes(
+            renderTicketErrorHtml('登录票据格式无效', '一次性登录链接格式无效，请在终端重新执行：'),
+            401,
           );
         }
         const tHash = await sha256Hex(rawTicket);
@@ -886,11 +1082,13 @@ export function createApp({
         );
         // Expired tickets are pruned when minting the next ticket.
         if (!ticketRow) {
+          await recordAuthFailure('enter', ip, now);
           return htmlRes(
             renderTicketErrorHtml('登录票据已失效或已使用', '一次性登录链接仅限单次使用（60 秒有效）。请在终端重新执行：'),
             401,
           );
         }
+        await clearAuthFailure('enter', ip);
 
         if (ticketRow.member_id && !ticketRow.token_hash_snapshot) {
           return htmlRes(
@@ -898,6 +1096,20 @@ export function createApp({
             403,
           );
         }
+
+        const nextScope = ticketRow.scope === 'admin' ? 'admin' : 'member';
+        const currentAdminHash = nextScope === 'admin' ? await adminKeyHashPromise : null;
+        if (nextScope === 'admin' && !currentAdminHash) {
+          return htmlRes(
+            renderTicketErrorHtml('管理权限未配置', '服务端未配置 AGY_FAMILY_ADMIN_KEY，无法签发管理员会话。'),
+            503,
+          );
+        }
+        const snapshot = encodeSessionSnapshot({
+          memberTokenHash: ticketRow.token_hash_snapshot || null,
+          adminKeyHash: currentAdminHash,
+          scope: nextScope,
+        });
 
         const rawSession = randomToken('ags', 24);
         const sessionHash = await sha256Hex(rawSession);
@@ -908,8 +1120,8 @@ export function createApp({
             params: [
               sessionHash,
               ticketRow.member_id || null,
-              ticketRow.token_hash_snapshot,
-              ticketRow.scope === 'admin' ? 'admin' : 'member',
+              snapshot,
+              nextScope,
               now + SESSION_TTL_MS,
               now,
               now,
@@ -921,7 +1133,7 @@ export function createApp({
           status: 302,
           headers: {
             Location: '/',
-            'Set-Cookie': buildSessionCookie(rawSession, request, url, SESSION_TTL_SEC),
+            'Set-Cookie': buildSessionCookie(rawSession, request, url, SESSION_TTL_SEC, publicBaseUrl),
             'Cache-Control': 'no-store',
             'Referrer-Policy': 'no-referrer',
             'X-Content-Type-Options': 'nosniff',
@@ -929,7 +1141,7 @@ export function createApp({
         });
       }
 
-      // Mint one-time CLI login ticket (authenticated via member Bearer token and/or Admin Key)
+      // Mint one-time CLI login ticket (authenticated BEFORE body parsing)
       if (request.method === 'POST' && path === '/api/auth/ticket') {
         const ip = extractClientIp(request);
         const blocked = await checkRateLimit('ticket', ip, now);
@@ -939,14 +1151,6 @@ export function createApp({
             429,
             { 'Retry-After': String(blocked.retrySec) },
           );
-        }
-
-        let body = {};
-        try {
-          const txt = await request.text();
-          body = txt.trim() ? JSON.parse(txt) : {};
-        } catch {
-          return adminJsonRes({ error: 'Invalid JSON body.' }, 400);
         }
 
         const xAdmin = request.headers.get('x-admin-key') || '';
@@ -966,6 +1170,8 @@ export function createApp({
           return adminJsonRes({ error: 'Valid member token or admin key required.' }, 401);
         }
         await clearAuthFailure('ticket', ip);
+
+        const body = await readJsonBody(request, 4096);
 
         const wantReadonly = Boolean(body?.readonly);
         const scope = isAdminAuth && !wantReadonly ? 'admin' : 'member';
@@ -993,23 +1199,25 @@ export function createApp({
         });
       }
 
-      // Emergency browser Admin Key -> HttpOnly admin session cookie (works even in cli-only mode)
+      // Emergency browser Admin Key -> HttpOnly admin session cookie (requires direct admin key, never renews via cookie)
       if (request.method === 'POST' && path === '/api/auth/admin-session') {
-        const authErr = await requireAdmin(request, now, url);
+        const authErr = await requireAdmin(request, now, url, { allowCookie: false });
         if (authErr) return authErr;
+        const currentAdminHash = await adminKeyHashPromise;
+        const snapshot = encodeSessionSnapshot({ adminKeyHash: currentAdminHash, scope: 'admin' });
         const rawSession = randomToken('ags', 24);
         const sessionHash = await sha256Hex(rawSession);
         await runBatchedWrites(db, [
           { sql: 'DELETE FROM web_sessions WHERE expires_at <= ?', params: [now] },
           {
-            sql: 'INSERT INTO web_sessions (session_hash, member_id, token_hash_snapshot, scope, expires_at, created_at, last_seen_at) VALUES (?, NULL, NULL, ?, ?, ?, ?)',
-            params: [sessionHash, 'admin', now + SESSION_TTL_MS, now, now],
+            sql: 'INSERT INTO web_sessions (session_hash, member_id, token_hash_snapshot, scope, expires_at, created_at, last_seen_at) VALUES (?, NULL, ?, ?, ?, ?, ?)',
+            params: [sessionHash, snapshot, 'admin', now + SESSION_TTL_MS, now, now],
           },
         ]);
         return adminJsonRes(
           { ok: true, scope: 'admin', isAdmin: true },
           200,
-          { 'Set-Cookie': buildSessionCookie(rawSession, request, url, SESSION_TTL_SEC) },
+          { 'Set-Cookie': buildSessionCookie(rawSession, request, url, SESSION_TTL_SEC, publicBaseUrl) },
         );
       }
 
@@ -1017,6 +1225,13 @@ export function createApp({
       if (request.method === 'GET' && path === '/api/auth/me') {
         const settings = await loadSettings(db, envDefaults);
         const caller = await resolveCallerAuth(request, now);
+        if (caller.rateLimited) {
+          return adminJsonRes(
+            { error: `Too many failed auth attempts. Retry in ${caller.retrySec}s.` },
+            429,
+            { 'Retry-After': String(caller.retrySec) },
+          );
+        }
         const authMode = settings.boardAccessMode === 'cli-only' ? 'cli-only' : settings.boardViewKey ? 'view-key' : 'public';
         return adminJsonRes({
           authenticated: caller.authenticated,
@@ -1031,15 +1246,25 @@ export function createApp({
 
       // Logout browser session (deletes session row + clears HttpOnly cookie)
       if (request.method === 'POST' && path === '/api/auth/logout') {
+        const origin = request.headers.get('origin') || '';
+        const secFetchSite = (request.headers.get('sec-fetch-site') || '').toLowerCase();
+        const xrw = (request.headers.get('x-requested-with') || '').toLowerCase();
+        const expectedOrigin = inferPublicOrigin(request, publicBaseUrl);
+        if (
+          xrw !== 'agy-family' &&
+          ((origin && origin !== url.origin && origin !== expectedOrigin) || secFetchSite === 'cross-site')
+        ) {
+          return adminJsonRes({ error: 'Cross-site request blocked.' }, 403);
+        }
         const rawCookie = parseCookieValue(request, SESSION_COOKIE_NAME);
-        if (rawCookie) {
+        if (rawCookie && SESSION_TOKEN_RE.test(rawCookie)) {
           const sHash = await sha256Hex(rawCookie);
           await db.run('DELETE FROM web_sessions WHERE session_hash = ?', [sHash]).catch(() => {});
         }
         return adminJsonRes(
           { ok: true },
           200,
-          { 'Set-Cookie': buildSessionCookie('', request, url, 0) },
+          { 'Set-Cookie': buildSessionCookie('', request, url, 0, publicBaseUrl) },
         );
       }
 
@@ -1107,7 +1332,7 @@ export function createApp({
         const settings = await loadSettings(db, envDefaults);
         const access = await requireBoardAccess(request, url, settings, now);
         if (!access.ok) return access.response;
-        const memberId = decodeURIComponent(boardMemberMatch[1]);
+        const memberId = safeDecodeURIComponent(boardMemberMatch[1]);
         const from = (url.searchParams.get('from') || '').trim();
         const to = (url.searchParams.get('to') || '').trim();
         const rawPeriod = url.searchParams.get('period');
@@ -1123,11 +1348,27 @@ export function createApp({
 
       // Member Usage Sync (Bearer member token)
       if (request.method === 'POST' && path === '/api/sync') {
+        const syncClientIp = extractClientIp(request);
+        const syncBlocked = await checkRateLimit('sync-auth', syncClientIp, now);
+        if (syncBlocked) {
+          return jsonRes(
+            { error: `Too many failed sync auth attempts. Retry in ${syncBlocked.retrySec}s.` },
+            429,
+            { 'Retry-After': String(syncBlocked.retrySec) },
+          );
+        }
         const token = extractBearer(request);
-        if (!token) return jsonRes({ error: 'Missing member Bearer token.' }, 401);
+        if (!token) {
+          await recordAuthFailure('sync-auth', syncClientIp, now);
+          return jsonRes({ error: 'Missing member Bearer token.' }, 401);
+        }
         const tokenHash = await sha256Hex(token);
         const member = await db.get('SELECT * FROM members WHERE token_hash = ? AND active = 1', [tokenHash]);
-        if (!member) return jsonRes({ error: 'Invalid or revoked member token.' }, 401);
+        if (!member) {
+          await recordAuthFailure('sync-auth', syncClientIp, now);
+          return jsonRes({ error: 'Invalid or revoked member token.' }, 401);
+        }
+        await clearAuthFailure('sync-auth', syncClientIp);
 
         const body = await readJsonBody(request);
         const deviceId = String(body.deviceId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
@@ -1140,6 +1381,7 @@ export function createApp({
 
         const rawReportedHash = String(body.account?.emailHash || '').trim().toLowerCase();
         const reportedEmailHash = /^[a-f0-9]{64}$/.test(rawReportedHash) ? rawReportedHash : null;
+        const reportedAccountStatus = String(body.account?.status || '').trim().toLowerCase();
         const expectedEmailHash = member.expected_email_hash
           ? String(member.expected_email_hash).trim().toLowerCase()
           : null;
@@ -1149,7 +1391,9 @@ export function createApp({
             ? reportedEmailHash === expectedEmailHash
               ? 'verified'
               : 'mismatch'
-            : 'unknown';
+            : reportedAccountStatus === 'mismatch'
+              ? 'mismatch'
+              : 'unknown';
         const effectiveRawBuckets = accountStatus === 'mismatch' ? [] : buckets;
 
         const settings = await loadSettings(db, envDefaults);
@@ -1207,6 +1451,12 @@ export function createApp({
         const maxAllowedTs = now + 24 * 60 * 60 * 1000;
         const minAllowedTs = now - 400 * 24 * 60 * 60 * 1000;
         const normalizedBuckets = [];
+        const unknownModelsSeen = new Set();
+        const rateCheckOpts = {
+          customPricing: settings.customPricing || null,
+          pricingCache: settings.pricingCache || null,
+          useLocalSources: false,
+        };
         let minHour = Infinity;
         let maxHour = -Infinity;
 
@@ -1216,7 +1466,14 @@ export function createApp({
           if (!Number.isFinite(hourMs) || hourMs < minAllowedTs || hourMs > maxAllowedTs) continue;
           const normalizedHour = Math.floor(hourMs / 3_600_000) * 3_600_000;
           const source = b.source === 'cli' ? 'cli' : 'desktop';
-          const model = normalizeModelName(b.model);
+          let model = normalizeModelName(b.model).replace(/[\x00-\x1f\x7f]/g, '').trim() || 'Unknown';
+          if (!isKnownModelRate(model, rateCheckOpts)) {
+            if (unknownModelsSeen.size >= MAX_UNKNOWN_MODELS_PER_SYNC && !unknownModelsSeen.has(model)) {
+              model = 'Unknown';
+            } else {
+              unknownModelsSeen.add(model);
+            }
+          }
           const inputTokens = Math.min(MAX_TOKENS_PER_BUCKET, Math.max(0, Math.floor(Number(b.inputTokens) || 0)));
           const outputTokens = Math.min(MAX_TOKENS_PER_BUCKET, Math.max(0, Math.floor(Number(b.outputTokens) || 0)));
           const cacheReadTokens = Math.min(MAX_TOKENS_PER_BUCKET * 4, Math.max(0, Math.floor(Number(b.cacheReadTokens) || 0)));
@@ -1225,18 +1482,21 @@ export function createApp({
           if (inputTokens + outputTokens + cacheReadTokens + steps === 0) continue;
 
           // Server recomputes est_usd via 3-Tier Pricing Engine (custom -> models.dev/litellm cache -> builtin)
-          // so clients cannot spoof artificially low USD totals.
-          const serverEstUsd = estimateUsageUsd({
-            model,
-            input: inputTokens,
-            output: outputTokens,
-            cacheRead: cacheReadTokens,
-            customPricing: settings.customPricing || null,
-            pricingCache: settings.pricingCache || null,
-            useLocalSources: false,
-            fallback: true,
-          });
-          const estUsd = serverEstUsd > 0 ? serverEstUsd : Math.max(0, roundUsd(b.estUsd || 0));
+          // and NEVER trusts client-supplied estUsd when token counts are zero.
+          const hasTokens = inputTokens + outputTokens + cacheReadTokens > 0;
+          const serverEstUsd = hasTokens
+            ? estimateUsageUsd({
+                model,
+                input: inputTokens,
+                output: outputTokens,
+                cacheRead: cacheReadTokens,
+                customPricing: settings.customPricing || null,
+                pricingCache: settings.pricingCache || null,
+                useLocalSources: false,
+                fallback: true,
+              })
+            : 0;
+          const estUsd = hasTokens ? Math.max(0, serverEstUsd) : 0;
 
           if (normalizedHour < minHour) minHour = normalizedHour;
           if (normalizedHour > maxHour) maxHour = normalizedHour;
@@ -1481,6 +1741,8 @@ export function createApp({
         let masterQuotaUpdated = false;
         const normSubQuota = normalizeSubscriptionQuotaPayload(body.subscriptionQuota, now);
         if (normSubQuota) {
+          // Never allow member sync payloads to spoof `source: "manual"` and bypass observedAt monotonic guards.
+          normSubQuota.source = 'sync';
           const isMismatch = accountStatus === 'mismatch';
           const isExplicitMaster = Boolean(body.subscriptionQuota?.isMasterExplicit);
           const incomingQuotaHash = String(body.subscriptionQuota?.emailHash || '').trim().toLowerCase();
@@ -1489,8 +1751,8 @@ export function createApp({
           const quotaHashMatchesMember = boundHash
             ? (validIncomingHash ? validIncomingHash === boundHash : !isMismatch)
             : (!isMismatch || isExplicitMaster);
-          const safeLabel = normSubQuota.accountLabel || member.email_address || member.email_hint || member.name || '';
-          const normWithLabel = { ...normSubQuota, accountLabel: safeLabel };
+          const safeLabel = normSubQuota.accountLabel || member.email_hint || member.name || '';
+          const normWithLabel = { ...normSubQuota, accountLabel: safeLabel, source: 'sync' };
           if (!isMismatch && quotaHashMatchesMember) {
             writeStmts.push({
               sql: UPSERT_SUBSCRIPTION_QUOTA_SQL,
@@ -1842,7 +2104,7 @@ export function createApp({
 
         const rotateMatch = path.match(/^\/api\/admin\/members\/([^/]+)\/rotate$/);
         if (request.method === 'POST' && rotateMatch) {
-          const id = decodeURIComponent(rotateMatch[1]);
+          const id = safeDecodeURIComponent(rotateMatch[1]);
           const member = await db.get(
             'SELECT id, name, color, expected_email_hash, email_hint FROM members WHERE id = ?',
             [id],
@@ -1877,7 +2139,7 @@ export function createApp({
 
         const memberMatch = path.match(/^\/api\/admin\/members\/([^/]+)$/);
         if (memberMatch) {
-          const id = decodeURIComponent(memberMatch[1]);
+          const id = safeDecodeURIComponent(memberMatch[1]);
           if (request.method === 'PATCH') {
             const existing = await db.get('SELECT * FROM members WHERE id = ?', [id]);
             if (!existing) return adminJsonRes({ error: 'Member not found.' }, 404);
@@ -2132,7 +2394,7 @@ export function createApp({
 
         const creditDeleteMatch = path.match(/^\/api\/admin\/credits\/([^/]+)$/);
         if (request.method === 'DELETE' && creditDeleteMatch) {
-          const id = decodeURIComponent(creditDeleteMatch[1]);
+          const id = safeDecodeURIComponent(creditDeleteMatch[1]);
           await db.run('DELETE FROM credit_snapshots WHERE id = ?', [id]);
           return adminJsonRes({ ok: true, deleted: id });
         }
@@ -2144,7 +2406,7 @@ export function createApp({
 
         const integrityDeleteMatch = path.match(/^\/api\/admin\/integrity\/([^/]+)$/);
         if (request.method === 'DELETE' && integrityDeleteMatch) {
-          const id = decodeURIComponent(integrityDeleteMatch[1]);
+          const id = safeDecodeURIComponent(integrityDeleteMatch[1]);
           await db.run('DELETE FROM integrity_events WHERE id = ?', [id]);
           return adminJsonRes({ ok: true, deleted: id });
         }
@@ -2176,11 +2438,16 @@ export function createApp({
       }
 
       return jsonRes({ error: 'Not found.' }, 404);
+    };
+
+    try {
+      return withTransportHeaders(await handleRequest());
     } catch (err) {
       if (err instanceof HttpError) {
-        return jsonRes({ error: err.message }, err.status);
+        const allowCors = !path.startsWith('/api/admin/') && !path.startsWith('/api/auth/');
+        return withTransportHeaders(jsonRes({ error: err.message }, err.status, {}, { allowCors }));
       }
-      return jsonRes({ error: err?.message || 'Internal server error.' }, 500);
+      return withTransportHeaders(jsonRes({ error: 'Internal server error.' }, 500, {}, { allowCors: false }));
     }
   };
 }

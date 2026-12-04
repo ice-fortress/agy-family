@@ -1980,6 +1980,7 @@ export async function buildBoardPayload(
       pricingUpdatedAt: settings.pricingCache?.fetchedAt || null,
       maskPublicEmail,
       maskPublicIp,
+      minClientVersion: String(settings.minClientVersion || '').trim().replace(/^v/i, ''),
     },
     cycleInfo: {
       ...cycleInfo,
@@ -2618,6 +2619,60 @@ export async function buildAdminAuditDiagnostics(
     flags7dByMember.set(ev.member_id, (flags7dByMember.get(ev.member_id) || 0) + 1);
   }
 
+  // Multi-drop time-slice intersection correlation over the past 14 days (max 30 snapshots).
+  let dropSnapRows = [];
+  try {
+    dropSnapRows =
+      (await db.all(
+        'SELECT id, pool, mode, drop_pct, remaining_pct, reported_usd, member_states_json, detected_at FROM quota_drop_snapshots WHERE detected_at >= ? ORDER BY detected_at DESC LIMIT 30',
+        [now - 14 * DAY_MS],
+      )) || [];
+  } catch {
+    dropSnapRows = [];
+  }
+  const dropCorrByMember = new Map();
+  const recentSnapshots = [];
+  for (const snap of dropSnapRows) {
+    let states = [];
+    try {
+      const parsed = JSON.parse(snap.member_states_json || '[]');
+      if (Array.isArray(parsed)) states = parsed;
+    } catch {
+      states = [];
+    }
+    if (recentSnapshots.length < 5) {
+      recentSnapshots.push({
+        id: snap.id,
+        pool: snap.pool,
+        mode: snap.mode,
+        dropPct: Number(snap.drop_pct) || 0,
+        remainingPct: Number(snap.remaining_pct) || 0,
+        reportedUsd: Number(snap.reported_usd) || 0,
+        detectedAt: Number(snap.detected_at) || 0,
+        suspectNames: states.filter((s) => s && s.state !== 'reported').map((s) => s.name),
+      });
+    }
+    for (const stItem of states) {
+      if (!stItem || !stItem.id) continue;
+      const rec = dropCorrByMember.get(stItem.id) || { hits: 0, total: 0, mismatch: 0, ghost: 0, offline: 0, reported: 0 };
+      rec.total += 1;
+      if (stItem.state === 'mismatch') {
+        rec.hits += 1;
+        rec.mismatch += 1;
+      } else if (stItem.state === 'ghost') {
+        rec.hits += 1;
+        rec.ghost += 1;
+      } else if (stItem.state === 'offline') {
+        rec.hits += 1;
+        rec.offline += 1;
+      } else {
+        rec.reported += 1;
+      }
+      dropCorrByMember.set(stItem.id, rec);
+    }
+  }
+  const totalDropSnapshots = dropSnapRows.length;
+
   const memberAudit = activeMembers.map((m) => {
     const st = memberStats.get(m.id) || { geminiUsd: 0, thirdPartyUsd: 0, totalUsd: 0, steps: 0, tokens: 0 };
     const lastSeen = Number(m.last_seen_at) || 0;
@@ -2628,6 +2683,8 @@ export async function buildAdminAuditDiagnostics(
     const isMismatch = Boolean(m.expected_email_hash && m.last_account_status === 'mismatch');
     const flags7d = flags7dByMember.get(m.id) || 0;
     const cycleUsd = roundUsd(st.geminiUsd + st.thirdPartyUsd);
+    const dCorr = dropCorrByMember.get(m.id) || { hits: 0, total: 0, mismatch: 0, ghost: 0, offline: 0, reported: 0 };
+    const dropCorrelationPct = dCorr.total > 0 ? Math.round((dCorr.hits / dCorr.total) * 100) : 0;
 
     let status = 'ok';
     let riskScore = flags7d * 30;
@@ -2673,6 +2730,20 @@ export async function buildAdminAuditDiagnostics(
       reasonEn = 'Active heartbeats online but $0 reported while shared pool has an unattributed gap';
     }
 
+    // Boost suspect ranking when this member repeatedly coincides with unattributed quota drops.
+    if (totalDropSnapshots >= 2 && dCorr.hits >= 2 && dropCorrelationPct >= 60) {
+      riskScore += Math.round(dropCorrelationPct * 0.4);
+      if (status === 'ok') {
+        status = 'ghost';
+        statusLabelZh = `掉额高重合 (${dCorr.hits}/${dCorr.total})`;
+        statusLabelEn = `High drop overlap (${dCorr.hits}/${dCorr.total})`;
+      }
+      const corrNoteZh = `近 14 天 ${dCorr.total} 次未归因掉额中重合 ${dCorr.hits} 次（${dropCorrelationPct}%）`;
+      const corrNoteEn = `Overlapped ${dCorr.hits}/${dCorr.total} (${dropCorrelationPct}%) unattributed drops in 14d`;
+      reasonZh = reasonZh ? `${reasonZh}；${corrNoteZh}` : corrNoteZh;
+      reasonEn = reasonEn ? `${reasonEn}; ${corrNoteEn}` : corrNoteEn;
+    }
+
     return {
       id: m.id,
       name: m.name,
@@ -2689,15 +2760,29 @@ export async function buildAdminAuditDiagnostics(
       clientVersion: m.last_client_version || '',
       deviceCount: Array.isArray(m.devices) ? m.devices.length : 0,
       integrityFlags7d: flags7d,
+      dropHits: dCorr.hits,
+      dropTotal: dCorr.total,
+      dropCorrelationPct,
+      dropBreakdown: {
+        mismatch: dCorr.mismatch,
+        ghost: dCorr.ghost,
+        offline: dCorr.offline,
+        reported: dCorr.reported,
+      },
     };
   });
 
-  memberAudit.sort((a, b) => b.riskScore - a.riskScore || a.cycleUsd - b.cycleUsd || a.name.localeCompare(b.name));
+  memberAudit.sort((a, b) => b.riskScore - a.riskScore || b.dropCorrelationPct - a.dropCorrelationPct || a.cycleUsd - b.cycleUsd || a.name.localeCompare(b.name));
 
   return {
     hasGapWarning,
     suspectCount: memberAudit.filter((m) => m.riskScore > 0).length,
     pools,
     members: memberAudit,
+    dropCorrelation: {
+      windowDays: 14,
+      totalSnapshots: totalDropSnapshots,
+      recentSnapshots,
+    },
   };
 }

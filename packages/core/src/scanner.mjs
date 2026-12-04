@@ -104,11 +104,24 @@ export async function scanLocalUsage({
   const prevCache = fileCache && typeof fileCache === 'object' ? fileCache : {};
   const nextCache = {};
   const entries = [];
+  const fileSummaries = [];
   let scannedDbs = 0;
   let cachedDbs = 0;
   let totalDbFiles = 0;
   let readableRoots = 0;
   let complete = true;
+
+  const recordFileSummary = (source, file, list) => {
+    if (!Array.isArray(list) || list.length === 0) return;
+    let tokens = 0;
+    let lastTsMs = 0;
+    for (const item of list) {
+      tokens += (Number(item.input) || 0) + (Number(item.output) || 0) + (Number(item.cacheRead) || 0);
+      const ts = Number(item.ts) || 0;
+      if (ts > lastTsMs) lastTsMs = ts;
+    }
+    fileSummaries.push({ source, file, steps: list.length, tokens, lastTsMs });
+  };
 
   for (const { source, dir } of targetRoots) {
     let filenames = [];
@@ -155,6 +168,7 @@ export async function scanLocalUsage({
         nextCache[fullPath] = cached;
         cachedDbs += 1;
         for (const item of cached.entries) entries.push(item);
+        recordFileSummary(source, file, cached.entries);
         continue;
       }
 
@@ -174,6 +188,7 @@ export async function scanLocalUsage({
         if (cached && Array.isArray(cached.entries)) {
           nextCache[fullPath] = cached;
           for (const item of cached.entries) entries.push(item);
+          recordFileSummary(source, file, cached.entries);
           continue;
         }
       }
@@ -189,6 +204,7 @@ export async function scanLocalUsage({
         };
       }
       for (const item of dbEntries) entries.push(item);
+      recordFileSummary(source, file, dbEntries);
     }
   }
 
@@ -210,6 +226,7 @@ export async function scanLocalUsage({
       allTimeSteps: entries.length,
       allTimeTokens,
     },
+    fileSummaries,
     nextCache,
   };
 }

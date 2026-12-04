@@ -33,7 +33,7 @@ import {
 import { FAVICON_SVG, renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.6.44';
+export const SERVER_VERSION = '0.6.45';
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
 const MAX_STEPS_PER_BUCKET = 50_000;
@@ -62,6 +62,7 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'boardViewKey',
   'maskPublicEmail',
   'maskPublicIp',
+  'minClientVersion',
 ]);
 
 const SESSION_COOKIE_NAME = 'agf_session';
@@ -328,6 +329,105 @@ function fmtBoardHourZh(hourMs, timezoneOffsetMin = 480) {
   return `${mo}/${d} ${h}:00`;
 }
 
+const MAX_SESSION_WATERMARKS_STORED = 96;
+const MAX_SESSION_WATERMARKS_INCOMING = 64;
+
+function evaluateSessionWatermarks({ prevJson, incomingSessions, now }) {
+  const DAY_MS = 24 * 3_600_000;
+  let prevMap = {};
+  if (prevJson && typeof prevJson === 'string') {
+    try {
+      const parsed = JSON.parse(prevJson);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) prevMap = parsed;
+    } catch {
+      prevMap = {};
+    }
+  }
+  if (!Array.isArray(incomingSessions)) {
+    return { nextJson: prevJson || null, vanishedCount: 0, vanishedSteps: 0, shrunkenCount: 0, shrunkenSteps: 0 };
+  }
+
+  const incomingList = [];
+  const incomingMap = new Map();
+  for (const raw of incomingSessions) {
+    if (incomingList.length >= MAX_SESSION_WATERMARKS_INCOMING) break;
+    if (!raw || typeof raw !== 'object') continue;
+    const id = String(raw.id || '').trim().toLowerCase();
+    if (!/^[a-f0-9]{8,16}$/.test(id)) continue;
+    if (incomingMap.has(id)) continue;
+    const steps = Math.max(0, Math.min(500_000, Math.floor(Number(raw.steps) || 0)));
+    const tokens = Math.max(0, Math.floor(Number(raw.tokens) || 0));
+    const lastTsMs = Math.max(0, Math.floor(Number(raw.lastTsMs) || 0));
+    const item = { id, steps, tokens, lastTsMs };
+    incomingList.push(item);
+    incomingMap.set(id, item);
+  }
+
+  const recentWindowStart = now - 25 * DAY_MS;
+  const hitCap = incomingList.length >= MAX_SESSION_WATERMARKS_INCOMING;
+  const minIncomingTs = hitCap
+    ? incomingList.reduce((min, x) => (x.lastTsMs > 0 && x.lastTsMs < min ? x.lastTsMs : min), Infinity)
+    : 0;
+
+  let vanishedCount = 0;
+  let vanishedSteps = 0;
+  let shrunkenCount = 0;
+  let shrunkenSteps = 0;
+
+  const nextMap = {};
+  for (const [id, rawPrev] of Object.entries(prevMap)) {
+    if (!/^[a-f0-9]{8,16}$/.test(id) || !rawPrev || typeof rawPrev !== 'object') continue;
+    const prevS = Math.max(0, Math.floor(Number(rawPrev.s) || 0));
+    const prevT = Math.max(0, Math.floor(Number(rawPrev.t) || 0));
+    const prevTs = Math.max(0, Math.floor(Number(rawPrev.ts) || 0));
+    const alreadyFlagged = Boolean(rawPrev.f);
+    const cur = incomingMap.get(id);
+
+    if (cur) {
+      if (!alreadyFlagged && prevS >= 8 && cur.steps <= prevS - 5 && cur.steps < prevS * 0.75) {
+        shrunkenCount += 1;
+        shrunkenSteps += prevS - cur.steps;
+        nextMap[id] = { s: Math.max(prevS, cur.steps), t: Math.max(prevT, cur.tokens), ts: Math.max(prevTs, cur.lastTsMs), f: 1 };
+      } else {
+        nextMap[id] = {
+          s: Math.max(prevS, cur.steps),
+          t: Math.max(prevT, cur.tokens),
+          ts: Math.max(prevTs, cur.lastTsMs),
+          ...(alreadyFlagged && cur.steps < prevS ? { f: 1 } : {}),
+        };
+      }
+    } else {
+      const withinSafeWindow = prevTs >= recentWindowStart && (!hitCap || prevTs > minIncomingTs);
+      if (!alreadyFlagged && withinSafeWindow && prevS >= 8) {
+        vanishedCount += 1;
+        vanishedSteps += prevS;
+        nextMap[id] = { s: prevS, t: prevT, ts: prevTs, f: 1 };
+      } else if (prevTs >= now - 35 * DAY_MS) {
+        nextMap[id] = { s: prevS, t: prevT, ts: prevTs, ...(alreadyFlagged ? { f: 1 } : {}) };
+      }
+    }
+  }
+
+  for (const cur of incomingList) {
+    if (!nextMap[cur.id]) {
+      nextMap[cur.id] = { s: cur.steps, t: cur.tokens, ts: cur.lastTsMs };
+    }
+  }
+
+  // Keep map compact (at most 96 most recent sessions) so D1 storage stays under ~4 KB per device.
+  const entries = Object.entries(nextMap)
+    .sort((a, b) => (b[1].ts || 0) - (a[1].ts || 0) || (b[1].s || 0) - (a[1].s || 0))
+    .slice(0, MAX_SESSION_WATERMARKS_STORED);
+  const pruned = Object.fromEntries(entries);
+  return {
+    nextJson: JSON.stringify(pruned),
+    vanishedCount,
+    vanishedSteps,
+    shrunkenCount,
+    shrunkenSteps,
+  };
+}
+
 function compareSemverStr(a, b) {
   const re = /^v?(\d+)\.(\d+)\.(\d+)/i;
   const ma = String(a || '').trim().match(re);
@@ -521,14 +621,50 @@ async function maybeDetectUnattributedQuotaDrop({ db, prevMasterQuota, nextMaste
       }
     }
 
+    const memberStates = [
+      ...mismatchSuspects.map((m) => ({ id: m.id, name: m.name, state: 'mismatch', usd: 0 })),
+      ...ghostOnlineSuspects.map((m) => ({ id: m.id, name: m.name, state: 'ghost', usd: 0 })),
+      ...offlineSuspects.map((m) => ({ id: m.id, name: m.name, state: 'offline', usd: 0 })),
+      ...reportedEntries.map((r) => ({ id: r.member.id, name: r.member.name, state: 'reported', usd: r.usd })),
+    ];
+
     return {
       suspectNote,
       offlineNames: offlineSuspects.map((m) => m.name),
       mismatchNames: mismatchSuspects.map((m) => m.name),
       ghostOnlineNames: ghostOnlineSuspects.map((m) => m.name),
       reportedNames: reportedEntries.map((r) => r.member.name),
+      memberStates,
       summaryMode,
     };
+  };
+
+  const recordDropSnapshot = async ({ poolKey, mode, dropPct, remainingPct, reportedUsd, memberStates }) => {
+    try {
+      const dedupMs = mode === 'cycle' ? 6 * 3_600_000 : 30 * 60_000;
+      const recentSnap = await db.get(
+        'SELECT id FROM quota_drop_snapshots WHERE pool = ? AND mode = ? AND detected_at >= ? LIMIT 1',
+        [poolKey, mode, now - dedupMs],
+      );
+      if (recentSnap) return;
+      await db.run(
+        'INSERT INTO quota_drop_snapshots (id, pool, mode, drop_pct, remaining_pct, reported_usd, member_states_json, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        [
+          randomId('drop'),
+          poolKey,
+          mode,
+          Math.round(Number(dropPct || 0) * 10) / 10,
+          Math.round(Number(remainingPct || 0) * 10) / 10,
+          roundUsd(reportedUsd || 0),
+          JSON.stringify(memberStates || []),
+          now,
+        ],
+      );
+      // Opportunistically prune snapshots older than 90 days to keep D1 footprint tiny.
+      await db.run('DELETE FROM quota_drop_snapshots WHERE detected_at < ?', [now - 90 * DAY_MS]);
+    } catch {
+      // Ignore if migration 0012 has not yet been applied on an older DB.
+    }
   };
 
   for (const p of pools) {
@@ -585,6 +721,14 @@ async function maybeDetectUnattributedQuotaDrop({ db, prevMasterQuota, nextMaste
             reportedByMember,
             summaryMode: 'acute',
             dropDesc: `从 ${prevPct}% 骤降至 ${nextPct}%（-${dropPct}%）`,
+          });
+          await recordDropSnapshot({
+            poolKey: p.key,
+            mode: 'acute',
+            dropPct,
+            remainingPct: nextPct,
+            reportedUsd: poolWindowUsd,
+            memberStates: attr.memberStates,
           });
           const poolDeviceId = `pool:${p.key}`;
           const recentEv = await db.get(
@@ -669,6 +813,14 @@ async function maybeDetectUnattributedQuotaDrop({ db, prevMasterQuota, nextMaste
             reportedByMember,
             summaryMode: 'cycle',
             dropDesc: `本轮累计已消耗 ${consumedPct}%（仅剩 ${nextPct}%）`,
+          });
+          await recordDropSnapshot({
+            poolKey: p.key,
+            mode: 'cycle',
+            dropPct: consumedPct,
+            remainingPct: nextPct,
+            reportedUsd: cyclePoolUsd,
+            memberStates: attr.memberStates,
           });
           const summary = `本轮共享${p.labelZh}已累计消耗 ${consumedPct}%（剩余 ${nextPct}%），但本周期全组该模型池累计仅上报 $${cyclePoolUsd.toFixed(2)}${attr.suspectNote}。疑似存在持续未上报或缩水上报的消耗。`;
           if (!recentEv) {
@@ -889,8 +1041,8 @@ const UPSERT_BUCKET_SQL = `INSERT INTO usage_buckets
    excluded.steps > usage_buckets.steps`;
 
 const UPSERT_ODOMETER_SQL = `INSERT INTO device_odometers
-  (member_id, device_id, max_db_files, max_all_time_steps, max_all_time_tokens, last_db_files, last_all_time_steps, last_all_time_tokens, last_nonzero_at, updated_at)
- VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  (member_id, device_id, max_db_files, max_all_time_steps, max_all_time_tokens, last_db_files, last_all_time_steps, last_all_time_tokens, last_nonzero_at, session_watermarks_json, updated_at)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
  ON CONFLICT (member_id, device_id)
  DO UPDATE SET
    max_db_files = MAX(device_odometers.max_db_files, excluded.max_db_files),
@@ -900,6 +1052,7 @@ const UPSERT_ODOMETER_SQL = `INSERT INTO device_odometers
    last_all_time_steps = excluded.last_all_time_steps,
    last_all_time_tokens = excluded.last_all_time_tokens,
    last_nonzero_at = COALESCE(excluded.last_nonzero_at, device_odometers.last_nonzero_at),
+   session_watermarks_json = COALESCE(excluded.session_watermarks_json, device_odometers.session_watermarks_json),
    updated_at = excluded.updated_at`;
 
 export function createApp({
@@ -1656,6 +1809,46 @@ export function createApp({
 
         const settings = await loadSettings(db, envDefaults);
 
+        // Enforce optional admin-configured minimum client version gate (prevents staying on / downgrading to legacy clients)
+        const minClientVer = String(settings.minClientVersion || '').trim().replace(/^v/i, '');
+        const incomingClientVer = String(body.client?.version || '').trim().slice(0, 24);
+        if (
+          minClientVer &&
+          (!incomingClientVer ||
+            !/^v?\d+\.\d+\.\d+/i.test(incomingClientVer) ||
+            compareSemverStr(incomingClientVer, minClientVer) < 0)
+        ) {
+          const recentBlock = await db.get(
+            `SELECT id FROM integrity_events WHERE member_id = ? AND device_id = ? AND kind = 'version.blocked' AND detected_at >= ? LIMIT 1`,
+            [member.id, deviceId, now - 6 * 3_600_000],
+          );
+          if (!recentBlock) {
+            const verLbl = incomingClientVer ? `v${incomingClientVer}` : '未知版本';
+            await db.run(
+              'INSERT INTO integrity_events (id, member_id, member_name, device_id, kind, severity, summary, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+              [
+                randomId('int'),
+                member.id,
+                member.name,
+                deviceId,
+                'version.blocked',
+                'warn',
+                `${member.name} 的设备 #${deviceId.slice(-4)} 使用 ${verLbl} 客户端尝试同步，低于家庭组最低版本门禁 v${minClientVer}，已被拒绝。请提示该成员运行 agy-family update 升级。`,
+                now,
+              ],
+            );
+          }
+          return jsonRes(
+            {
+              error: `Client version ${incomingClientVer || 'unknown'} is below the family minimum (v${minClientVer}). Run: agy-family update`,
+              code: 'CLIENT_VERSION_TOO_OLD',
+              minClientVersion: minClientVer,
+              clientVersion: incomingClientVer || null,
+            },
+            426,
+          );
+        }
+
         // Enforce per-member active device ceiling to prevent random deviceId storage flooding
         const knownDevicesRows = await db.all(
           `SELECT DISTINCT device_id FROM (
@@ -1840,15 +2033,25 @@ export function createApp({
         // Check zero-PII device odometer for local DB deletion / history wipe
         // (skipped while paused on a mismatched non-family Google account)
         let odometerShrinkSummary = null;
+        let sessionWipeSummary = null;
+        let sessionWipeSeverity = 'warn';
         let hasOdometerDbDrop = false;
         if (accountStatus !== 'mismatch' && body.odometer && typeof body.odometer === 'object') {
           const dbFiles = Math.max(0, Math.floor(Number(body.odometer.dbFiles) || 0));
           const allTimeSteps = Math.max(0, Math.floor(Number(body.odometer.allTimeSteps) || 0));
           const allTimeTokens = Math.max(0, Math.floor(Number(body.odometer.allTimeTokens) || 0));
-          const prevOdo = await db.get(
-            'SELECT max_db_files, max_all_time_steps, max_all_time_tokens, last_db_files, last_all_time_steps, last_all_time_tokens FROM device_odometers WHERE member_id = ? AND device_id = ?',
-            [member.id, deviceId],
-          );
+          let prevOdo = null;
+          try {
+            prevOdo = await db.get(
+              'SELECT max_db_files, max_all_time_steps, max_all_time_tokens, last_db_files, last_all_time_steps, last_all_time_tokens, session_watermarks_json FROM device_odometers WHERE member_id = ? AND device_id = ?',
+              [member.id, deviceId],
+            );
+          } catch {
+            prevOdo = await db.get(
+              'SELECT max_db_files, max_all_time_steps, max_all_time_tokens, last_db_files, last_all_time_steps, last_all_time_tokens FROM device_odometers WHERE member_id = ? AND device_id = ?',
+              [member.id, deviceId],
+            );
+          }
 
           if (prevOdo) {
             const maxDb = Number(prevOdo.max_db_files || 0);
@@ -1886,6 +2089,25 @@ export function createApp({
             }
           }
 
+          const sessEval = evaluateSessionWatermarks({
+            prevJson: prevOdo?.session_watermarks_json || null,
+            incomingSessions: body.sessionWatermarks,
+            now,
+          });
+          if (!odometerShrinkSummary && (sessEval.vanishedCount > 0 || sessEval.shrunkenCount > 0)) {
+            const recentSess = await db.get(
+              `SELECT id FROM integrity_events WHERE member_id = ? AND device_id = ? AND kind = 'session.wipe' AND detected_at >= ? LIMIT 1`,
+              [member.id, deviceId, now - 6 * 3_600_000],
+            );
+            if (!recentSess) {
+              const parts = [];
+              if (sessEval.vanishedCount > 0) parts.push(`${sessEval.vanishedCount} 个近期活跃会话消失（共 ${sessEval.vanishedSteps} 轮）`);
+              if (sessEval.shrunkenCount > 0) parts.push(`${sessEval.shrunkenCount} 个会话步数异常减少（共减少 ${sessEval.shrunkenSteps} 轮）`);
+              sessionWipeSeverity = sessEval.vanishedSteps + sessEval.shrunkenSteps >= 20 || sessEval.vanishedCount >= 2 ? 'high' : 'warn';
+              sessionWipeSummary = `${member.name} 的设备 #${deviceId.slice(-4)} 检测到单会话记录异常：${parts.join('，')}。即使总步数看似不变或增加，单条历史对话删除也会被匿名会话里程表捕获；已上报到服务端的统计不受影响。`;
+            }
+          }
+
           writeStmts.push({
             sql: UPSERT_ODOMETER_SQL,
             params: [
@@ -1898,6 +2120,7 @@ export function createApp({
               allTimeSteps,
               allTimeTokens,
               normalizedBuckets.length > 0 ? now : null,
+              sessEval.nextJson,
               now,
             ],
           });
@@ -1967,6 +2190,21 @@ export function createApp({
               'odometer.shrink',
               hasOdometerDbDrop || rollbackAlertSummary ? 'high' : 'warn',
               odometerShrinkSummary.slice(0, 400),
+              now,
+            ],
+          });
+        }
+        if (sessionWipeSummary) {
+          writeStmts.push({
+            sql: 'INSERT INTO integrity_events (id, member_id, member_name, device_id, kind, severity, summary, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            params: [
+              randomId('int'),
+              member.id,
+              member.name,
+              deviceId,
+              'session.wipe',
+              sessionWipeSeverity,
+              sessionWipeSummary.slice(0, 400),
               now,
             ],
           });
@@ -2189,6 +2427,19 @@ export function createApp({
             message: odometerShrinkSummary,
             settings,
             payload: { memberName: member.name },
+            now,
+            fetchFn,
+          });
+        }
+        if (sessionWipeSummary) {
+          await sendDedupedAlert({
+            db,
+            alertKey: `integrity:session-wipe:${member.id}:${deviceId}:${capSnap.dateKey}`,
+            kind: 'integrity.session_wipe',
+            title: `[${settings.boardTitle}] 检测到单个历史会话被删除或篡改`,
+            message: sessionWipeSummary,
+            settings,
+            payload: { memberId: member.id, memberName: member.name, deviceId },
             now,
             fetchFn,
           });
@@ -2664,6 +2915,16 @@ export function createApp({
           if (body && body.syncIntervalSeconds !== undefined) {
             body.syncIntervalSeconds = clampSyncIntervalSeconds(body.syncIntervalSeconds);
           }
+          if (body && body.minClientVersion !== undefined) {
+            const rawMin = String(body.minClientVersion || '').trim().replace(/^v/i, '');
+            if (!rawMin) {
+              body.minClientVersion = '';
+            } else if (/^\d+\.\d+\.\d+$/.test(rawMin)) {
+              body.minClientVersion = rawMin;
+            } else {
+              return adminJsonRes({ error: 'Invalid minClientVersion format (expected e.g. 0.6.45 or empty).' }, 400);
+            }
+          }
           const stmts = [];
           for (const [k, v] of Object.entries(body || {})) {
             if (!ALLOWED_SETTINGS_KEYS.has(k)) continue;
@@ -2802,6 +3063,11 @@ export function createApp({
 
         if (request.method === 'POST' && path === '/api/admin/integrity/clear') {
           await db.run('DELETE FROM integrity_events');
+          try {
+            await db.run('DELETE FROM quota_drop_snapshots');
+          } catch {
+            // Ignore when table not yet created.
+          }
           return adminJsonRes({ ok: true, cleared: true });
         }
 

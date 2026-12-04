@@ -2772,7 +2772,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.44 · 点击查看更新方式">v0.6.44</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.45 · 点击查看更新方式">v0.6.45</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2977,7 +2977,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     <span class="foot-right mono">
       <a class="foot-link" id="footerGithubLink" href="https://github.com/xy-tuoren/agy-family" target="_blank" rel="noopener noreferrer">GitHub</a>
       <span aria-hidden="true">·</span>
-      <span id="footerVersion">agy-family v0.6.44 · MIT</span>
+      <span id="footerVersion">agy-family v0.6.45 · MIT</span>
     </span>
   </footer>
 </main>
@@ -3012,7 +3012,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.44</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.45</div>
       </div>
     </aside>
 
@@ -3169,7 +3169,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
           </div>
 
           <details class="adv-details" id="advancedRulesDetails">
-            <summary id="advancedRulesSummary">高级设置（时区 / 预警 / 离线 / 查看密码）</summary>
+            <summary id="advancedRulesSummary">高级设置（时区 / 预警 / 离线 / 最低版本门禁 / 查看密码）</summary>
             <div class="adv-details-body">
               <div class="row-2">
                 <div class="field"><label data-i18n="warnPct">份额预警比例 (%)</label><input id="setWarnPct" class="mono" type="number" min="10" max="100" /></div>
@@ -3191,6 +3191,10 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
                   <label data-i18n="viewKeyLbl">家庭组查看密码（留空公开）</label>
                   <input id="setViewKey" class="mono" placeholder="留空不加密" />
                 </div>
+              </div>
+              <div class="field">
+                <label data-i18n="minClientVerLbl">最低客户端版本门禁（留空不限制 · 防降级绕过检测）</label>
+                <input id="setMinClientVer" class="mono" placeholder="例如 0.6.45（低于该版本的同步将被拒收并提示升级）" />
               </div>
             </div>
           </details>
@@ -3312,6 +3316,7 @@ const I18N = {
     syncIntervalHint: 'Stop hook 与 sync --watch 共用（最低 15 秒）。用量和订阅额度同一次上传，未同步前默认 180 秒。',
     tzLbl: '统计时区',
     viewKeyLbl: '家庭组查看密码（留空则公开，新邀请码自动携带）',
+    minClientVerLbl: '最低客户端版本门禁（留空不限制 · 防降级绕过检测）',
     notifySubhead: '群通知（Webhook）', webhookTypeLbl: '平台',
     notifyIntro: '配置飞书、钉钉、企业微信、Telegram、Discord 或自定义 HTTPS Webhook，在成员配额预警/超额、主号周额度偏低、成员离线或触发防篡改告警时自动推送群通知。',
     saveNotify: '保存通知设置',
@@ -3356,6 +3361,7 @@ const I18N = {
     syncIntervalHint: 'Shared by Stop hook and sync --watch (min 15s). Usage and quota upload together; 180s until synced.',
     tzLbl: 'Timezone',
     viewKeyLbl: 'Family group view key (optional; auto-carried in new invites)',
+    minClientVerLbl: 'Minimum client version gate (blank = unrestricted · blocks downgraded clients)',
     notifySubhead: 'Group notifications (Webhook)', webhookTypeLbl: 'Platform',
     notifyIntro: 'Configure Feishu, DingTalk, WeCom, Telegram, Discord, or a custom HTTPS webhook to receive quota warnings, low master quota alerts, offline reminders, and integrity events.',
     saveNotify: 'Save notification settings',
@@ -3594,7 +3600,7 @@ function applyI18n() {
   const tpBtn = document.getElementById('togglePricingEditorBtn');
   if (tpBtn) tpBtn.textContent = lang === 'zh' ? '查看 / 自定义单价' : 'View / Edit rates';
   const advSum = document.getElementById('advancedRulesSummary');
-  if (advSum) advSum.textContent = lang === 'zh' ? '高级设置（时区 / 预警 / 离线 / 查看密码）' : 'Advanced (Timezone / Warn / Offline / View Key)';
+  if (advSum) advSum.textContent = lang === 'zh' ? '高级设置（时区 / 预警 / 离线 / 最低版本门禁 / 查看密码）' : 'Advanced (Timezone / Warn / Offline / Min Version / View Key)';
   const mqDesc = document.getElementById('masterCliGuideDesc');
   if (mqDesc) {
     mqDesc.textContent = lang === 'zh'
@@ -3619,12 +3625,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.44');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.45');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.44';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.45';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3641,7 +3647,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.44').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.45').replace(/^v/i, '').trim();
   const upgradeCmd = 'agy-family update';
   if (lang === 'zh') {
     el.innerHTML =
@@ -4205,6 +4211,22 @@ function describeIntegrityEvent(ev) {
       titleEn: 'Client version downgraded',
       fallbackZh: '该设备客户端版本比之前上报的版本更旧，可能是手动降级或使用了修改版客户端。',
       fallbackEn: 'Device reverted to an older client version than previously observed.',
+    },
+    'session.wipe': {
+      tagZh: '单会话删改',
+      tagEn: 'Session wiped',
+      titleZh: '单个历史会话消失或步数骤减',
+      titleEn: 'Individual conversation wiped or shrank',
+      fallbackZh: '匿名会话里程表检测到近期活跃的历史对话被删除或步数大幅减少（即使总步数持平或增加也会被捕获）。已上报到服务端的历史统计不受影响。',
+      fallbackEn: 'Per-conversation anonymous odometer detected a vanished or shrunken active conversation. Server totals remain intact.',
+    },
+    'version.blocked': {
+      tagZh: '版本被拦截',
+      tagEn: 'Version blocked',
+      titleZh: '低于最低客户端版本门禁（已拒收）',
+      titleEn: 'Blocked by minimum version gate',
+      fallbackZh: '该设备使用的客户端版本低于家庭组管理员设定的最低版本要求，同步已被拒绝。',
+      fallbackEn: 'Sync rejected because the client version is below the admin-configured minimum version gate.',
     },
   };
   const info = catalog[kind] || {
@@ -5522,6 +5544,8 @@ async function loadAdmin() {
   }
   tzSel.value = tzVal;
   document.getElementById('setViewKey').value = data.settings.boardViewKey || '';
+  const minVerInput = document.getElementById('setMinClientVer');
+  if (minVerInput) minVerInput.value = data.settings.minClientVersion || '';
   document.getElementById('setWebhookType').value = data.settings.webhookType || 'auto';
   document.getElementById('setWebhookUrl').value = data.settings.webhookUrl || '';
   const pc = data.settings.pricingCache;
@@ -5778,6 +5802,16 @@ async function loadAdmin() {
             return '<span class="audit-pool-chip mono' + (p.gapWarning ? ' is-gap' : '') + '">' + esc(txt) + '</span>';
           }).join('') + '</div>'
         : '';
+      const dropCorr = diag.dropCorrelation || null;
+      const corrHtml = dropCorr && dropCorr.totalSnapshots > 0
+        ? '<div class="audit-pool-row" style="margin-top:4px">' +
+            '<span class="audit-pool-chip mono' + (dropCorr.totalSnapshots >= 2 ? ' is-gap' : '') + '">' +
+              esc(lang === 'zh'
+                ? '近 ' + dropCorr.windowDays + ' 天跨时段掉额交集：累计 ' + dropCorr.totalSnapshots + ' 次未归因掉额快照'
+                : dropCorr.windowDays + 'd drop correlation: ' + dropCorr.totalSnapshots + ' unattributed drop snapshot(s)') +
+            '</span>' +
+          '</div>'
+        : '';
       const memHtml = (diag.members || []).length
         ? '<div class="audit-member-grid">' + diag.members.map((m) => {
             const isSuspect = m.riskScore > 0;
@@ -5785,11 +5819,19 @@ async function loadAdmin() {
             const badgeTxt = lang === 'zh' ? m.statusLabelZh : m.statusLabelEn;
             const reasonTxt = lang === 'zh' ? m.reasonZh : m.reasonEn;
             const metaTxt = (m.clientVersion ? 'v' + m.clientVersion + ' · ' : '') + (m.lastSeenAt ? fmtAgo(m.lastSeenAt) : (lang === 'zh' ? '从未同步' : 'never'));
+            const corrPill = (Number(m.dropTotal) > 0 && Number(m.dropHits) > 0)
+              ? '<span class="ntag ' + (m.dropCorrelationPct >= 60 && m.dropHits >= 2 ? 'ntag-over' : 'ntag-warn') + ' mono" title="' +
+                  esc(lang === 'zh'
+                    ? '近14天未归因掉额期间：切号 ' + (m.dropBreakdown?.mismatch || 0) + ' · 0上报 ' + (m.dropBreakdown?.ghost || 0) + ' · 离线 ' + (m.dropBreakdown?.offline || 0)
+                    : 'During 14d drops: mismatch ' + (m.dropBreakdown?.mismatch || 0) + ', ghost ' + (m.dropBreakdown?.ghost || 0) + ', offline ' + (m.dropBreakdown?.offline || 0)) +
+                '">' + esc((lang === 'zh' ? '掉额重合 ' : 'Overlap ') + m.dropHits + '/' + m.dropTotal + ' (' + m.dropCorrelationPct + '%)') + '</span>'
+              : '';
             return '<div class="audit-member-row' + (isSuspect ? ' is-suspect' : '') + '">' +
               '<div style="min-width:0;flex:1">' +
                 '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
                   '<strong style="color:var(--ink)">' + esc(m.name) + '</strong>' +
                   '<span class="ntag ' + badgeCls + '">' + esc(badgeTxt) + '</span>' +
+                  corrPill +
                   '<span class="mono" style="font-size:10.5px;color:var(--muted)">' + esc(metaTxt) + '</span>' +
                 '</div>' +
                 '<div style="font-size:11px;color:var(--body);margin-top:2px">' + esc(reasonTxt) + '</div>' +
@@ -5805,6 +5847,7 @@ async function loadAdmin() {
             headStatus +
           '</div>' +
           poolHtml +
+          corrHtml +
           memHtml +
         '</div>';
     }
@@ -6984,6 +7027,7 @@ document.getElementById('saveSettingsBtn').addEventListener('click', async () =>
           syncIntervalSeconds: Number(document.getElementById('setSyncInterval').value),
           timezoneOffsetMin: Number(document.getElementById('setTimezone').value),
           boardViewKey: nextViewKey,
+          minClientVersion: (document.getElementById('setMinClientVer')?.value || '').trim(),
         }),
       });
       if (nextViewKey) {

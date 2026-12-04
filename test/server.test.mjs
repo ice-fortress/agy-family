@@ -3165,3 +3165,259 @@ test('anti-tamper attribution v0.6.43: pool-specific & gradual cycle gaps, ghost
 
   db.close();
 });
+
+test('advanced anti-tamper v0.6.45: multi-drop time-slice correlation, anonymous per-session odometer, and minimum client version gate', async () => {
+  const db = createSqliteAdapter(':memory:');
+  const { hashEmailSha256, buildSyncPayload } = await import('../packages/core/src/index.mjs');
+  const { makeStepMetadata } = await import('./fixtures/usage.mjs');
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { DatabaseSync } = await import('node:sqlite');
+
+  let now = Date.UTC(2026, 9, 10, 10, 0, 0);
+  const webhooks = [];
+  const fetchFn = async (url, opts) => {
+    webhooks.push({ url, body: JSON.parse(opts.body) });
+    return new Response(JSON.stringify({ code: 0 }), { status: 200 });
+  };
+  const app = createApp({ db, adminKey: 'adv_key', nowFn: () => now, fetchFn });
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://adv.example${path}`, {
+        method,
+        headers: {
+          ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          ...headers,
+        },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      }),
+    );
+  const adminHeaders = { 'X-Admin-Key': 'adv_key' };
+
+  const alice = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Alice', role: 'manager', email: 'alice@gmail.com' } })).json();
+  const bob = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Bob', email: 'bob@gmail.com' } })).json();
+  const charlie = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Charlie', email: 'charlie@gmail.com' } })).json();
+  const aliceHash = hashEmailSha256('alice@gmail.com');
+  const bobHash = hashEmailSha256('bob@gmail.com');
+  const charlieHash = hashEmailSha256('charlie@gmail.com');
+
+  await req('/api/admin/settings', {
+    method: 'PATCH',
+    headers: adminHeaders,
+    body: { webhookUrl: 'https://open.feishu.cn/open-apis/bot/v2/hook/adv-test', webhookType: 'feishu' },
+  });
+
+  // 1. Minimum client version gate: invalid semver rejected (400), valid semver blocks outdated/missing clients (426)
+  const badMinRes = await req('/api/admin/settings', { method: 'PATCH', headers: adminHeaders, body: { minClientVersion: 'not-a-semver' } });
+  assert.equal(badMinRes.status, 400);
+  const okMinRes = await req('/api/admin/settings', { method: 'PATCH', headers: adminHeaders, body: { minClientVersion: 'v0.6.45' } });
+  assert.equal(okMinRes.status, 200);
+  assert.equal((await okMinRes.json()).settings.minClientVersion, '0.6.45');
+
+  const blockedOld = await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob.token}` },
+    body: { deviceId: 'bob_dev', client: { kind: 'cli', version: '0.6.40' }, account: { emailHash: bobHash }, buckets: [] },
+  });
+  assert.equal(blockedOld.status, 426);
+  const blockedOldJson = await blockedOld.json();
+  assert.equal(blockedOldJson.code, 'CLIENT_VERSION_TOO_OLD');
+  assert.equal(blockedOldJson.minClientVersion, '0.6.45');
+
+  const blockedSpoof = await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob.token}` },
+    body: { deviceId: 'bob_dev', client: { kind: 'cli', version: 'fake-ver' }, account: { emailHash: bobHash }, buckets: [] },
+  });
+  assert.equal(blockedSpoof.status, 426);
+
+  const ovBlocked = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  assert.equal(ovBlocked.integrityEvents.filter((e) => e.kind === 'version.blocked' && e.member_id === bob.member.id).length, 1, 'version.blocked must be logged and deduped');
+
+  // Upgraded client passes cleanly
+  const okNew = await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob.token}` },
+    body: {
+      deviceId: 'bob_dev',
+      client: { kind: 'cli', version: '0.6.45' },
+      account: { emailHash: bobHash },
+      odometer: { dbFiles: 2, allTimeSteps: 30, allTimeTokens: 500_000 },
+      sessionWatermarks: [
+        { id: '111111111111', steps: 20, tokens: 400_000, lastTsMs: now },
+        { id: '222222222222', steps: 10, tokens: 100_000, lastTsMs: now - 3_600_000 },
+        { id: '333333333333', steps: 15, tokens: 200_000, lastTsMs: now - 28 * 86_400_000 }, // >25d old
+      ],
+      buckets: [],
+    },
+  });
+  assert.equal(okNew.status, 200);
+
+  // 2. Per-conversation anonymous odometer catches deleting a 20-step chat EVEN WHEN total allTimeSteps grows via dummy chats!
+  now += 15 * 60_000;
+  webhooks.length = 0;
+  const padRes = await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob.token}` },
+    body: {
+      deviceId: 'bob_dev',
+      client: { kind: 'cli', version: '0.6.45' },
+      account: { emailHash: bobHash },
+      // Total dbFiles and allTimeSteps BOTH went UP, trying to disguise deleting the 20-step conversation!
+      odometer: { dbFiles: 5, allTimeSteps: 40, allTimeTokens: 600_000 },
+      sessionWatermarks: [
+        // 111111111111 (20 steps, recent) VANISHED! 333333333333 (>25d old) aged out cleanly (must NOT false-alarm)
+        { id: '222222222222', steps: 10, tokens: 100_000, lastTsMs: now - 3_600_000 },
+        { id: '444444444444', steps: 10, tokens: 150_000, lastTsMs: now },
+        { id: '555555555555', steps: 10, tokens: 150_000, lastTsMs: now },
+        { id: '666666666666', steps: 10, tokens: 200_000, lastTsMs: now },
+      ],
+      buckets: [],
+    },
+  });
+  assert.equal(padRes.status, 200);
+  const ovSess = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  const sessEvs = ovSess.integrityEvents.filter((e) => e.kind === 'session.wipe' && e.member_id === bob.member.id);
+  assert.equal(sessEvs.length, 1, 'Vanished 20-step active conversation must trigger session.wipe despite higher total steps');
+  assert.equal(sessEvs[0].severity, 'high');
+  assert.match(sessEvs[0].summary, /1 个近期活跃会话消失（共 20 轮）/);
+  assert.ok(webhooks.some((w) => w.body.content.text.includes('单会话记录异常')));
+
+  // Next sync with same missing session must NOT duplicate session.wipe (already marked flagged)
+  now += 7 * 3_600_000;
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob.token}` },
+    body: {
+      deviceId: 'bob_dev',
+      client: { kind: 'cli', version: '0.6.45' },
+      account: { emailHash: bobHash },
+      odometer: { dbFiles: 5, allTimeSteps: 40, allTimeTokens: 600_000 },
+      sessionWatermarks: [
+        { id: '222222222222', steps: 10, tokens: 100_000, lastTsMs: now - 8 * 3_600_000 },
+        { id: '444444444444', steps: 10, tokens: 150_000, lastTsMs: now - 7 * 3_600_000 },
+        { id: '555555555555', steps: 10, tokens: 150_000, lastTsMs: now - 7 * 3_600_000 },
+        { id: '666666666666', steps: 10, tokens: 200_000, lastTsMs: now - 7 * 3_600_000 },
+      ],
+      buckets: [],
+    },
+  });
+  const ovSess2 = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  assert.equal(ovSess2.integrityEvents.filter((e) => e.kind === 'session.wipe').length, 1, 'Already-flagged vanished session must not repeat-alert');
+
+  // Verify buildSyncPayload produces zero-PII 12-hex anonymous sessionWatermarks from real local SQLite files
+  const tmpHome = mkdtempSync(join(tmpdir(), 'agf-sess-'));
+  try {
+    const convDir = join(tmpHome, '.gemini', 'antigravity-cli', 'conversations');
+    mkdirSync(convDir, { recursive: true });
+    const secretName = 'secret-project-payroll-chat.db';
+    const localDb = new DatabaseSync(join(convDir, secretName));
+    localDb.exec('CREATE TABLE steps (step_type INTEGER, status INTEGER, metadata BLOB)');
+    for (let i = 0; i < 3; i++) {
+      localDb.prepare('INSERT INTO steps VALUES (15, 3, ?)').run(makeStepMetadata({ tsMs: now - i * 1000, modelEnum: 1535, input: 1000, output: 200, cacheRead: 0, thinking: 0 }));
+    }
+    localDb.close();
+    const scanOut = await buildSyncPayload({
+      deviceId: 'dev_anon_1',
+      home: tmpHome,
+      activeEmailHash: '',
+      refreshPersonalQuota: false,
+      now,
+    });
+    assert.equal(scanOut.payload.sessionWatermarks.length, 1);
+    assert.match(scanOut.payload.sessionWatermarks[0].id, /^[a-f0-9]{12}$/);
+    assert.equal(scanOut.payload.sessionWatermarks[0].steps, 3);
+    assert.ok(!JSON.stringify(scanOut.payload).includes('payroll'), 'Conversation filename must NEVER leave device');
+  } finally {
+    rmSync(tmpHome, { recursive: true, force: true });
+  }
+
+  // Clear minClientVersion gate so remaining test runs flexibly
+  await req('/api/admin/settings', { method: 'PATCH', headers: adminHeaders, body: { minClientVersion: '' } });
+
+  // 3. Multi-drop time-slice intersection correlation across 3 separate unattributed drops
+  const resetWkIso = new Date(now + 5 * 86_400_000).toISOString();
+  // Establish initial 100% Claude weekly quota
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${alice.token}` },
+    body: {
+      deviceId: 'alice_dev',
+      client: { kind: 'cli', version: '0.6.45' },
+      account: { emailHash: aliceHash },
+      buckets: [{ hourMs: now, source: 'cli', model: 'Claude Sonnet 4.6', inputTokens: 100_000, outputTokens: 10_000, steps: 2 }],
+      subscriptionQuota: { emailHash: aliceHash, observedAt: now, buckets: { '3p-weekly': { remainingFraction: 1.0, resetTime: resetWkIso } } },
+    },
+  });
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${charlie.token}` },
+    body: {
+      deviceId: 'charlie_dev',
+      client: { kind: 'cli', version: '0.6.45' },
+      account: { emailHash: charlieHash },
+      buckets: [{ hourMs: now, source: 'cli', model: 'Claude Sonnet 4.6', inputTokens: 100_000, outputTokens: 10_000, steps: 2 }],
+    },
+  });
+
+  // Simulate 3 separate acute -10% unattributed drops spaced 2h apart:
+  // Bob claims mismatch on all 3; Alice reports small Claude usage on all 3 (below -10% explain threshold when drop >= 15%, so use -16% drop with $0.15 Alice usage, Charlie reports on 2 of 3 drops)
+  const dropFractions = [0.84, 0.68, 0.52];
+  for (let i = 0; i < dropFractions.length; i++) {
+    now += 2 * 3_600_000;
+    await req('/api/sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${bob.token}` },
+      body: { deviceId: 'bob_dev', client: { kind: 'cli', version: '0.6.45' }, account: { status: 'mismatch' }, buckets: [] },
+    });
+    if (i < 2) {
+      // Charlie reports healthy Claude usage ($0.45) on drops 0 and 1, offline on drop 2
+      await req('/api/sync', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${charlie.token}` },
+        body: {
+          deviceId: 'charlie_dev',
+          client: { kind: 'cli', version: '0.6.45' },
+          account: { emailHash: charlieHash },
+          buckets: [{ hourMs: now, source: 'cli', model: 'Claude Sonnet 4.6', inputTokens: 100_000, outputTokens: 10_000, steps: 2 }],
+        },
+      });
+    }
+    await req('/api/sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${alice.token}` },
+      body: {
+        deviceId: 'alice_dev',
+        client: { kind: 'cli', version: '0.6.45' },
+        account: { emailHash: aliceHash },
+        buckets: [{ hourMs: now, source: 'cli', model: 'Claude Sonnet 4.6', inputTokens: 50_000, outputTokens: 5_000, steps: 1 }],
+        subscriptionQuota: { emailHash: aliceHash, observedAt: now, buckets: { '3p-weekly': { remainingFraction: dropFractions[i], resetTime: resetWkIso } } },
+      },
+    });
+  }
+
+  const ovCorr = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  const corr = ovCorr.auditDiagnostics.dropCorrelation;
+  assert.equal(corr.totalSnapshots, 3, 'Must persist 3 distinct unattributed drop snapshots');
+  const bobDiag = ovCorr.auditDiagnostics.members.find((m) => m.id === bob.member.id);
+  const charlieDiag = ovCorr.auditDiagnostics.members.find((m) => m.id === charlie.member.id);
+  const aliceDiag = ovCorr.auditDiagnostics.members.find((m) => m.id === alice.member.id);
+  assert.equal(bobDiag.dropHits, 3);
+  assert.equal(bobDiag.dropTotal, 3);
+  assert.equal(bobDiag.dropCorrelationPct, 100);
+  assert.equal(bobDiag.dropBreakdown.mismatch, 3);
+  assert.equal(charlieDiag.dropHits, 1);
+  assert.equal(charlieDiag.dropCorrelationPct, 33);
+  assert.equal(aliceDiag.dropHits, 0);
+  assert.equal(ovCorr.auditDiagnostics.members[0].id, bob.member.id, 'Repeat 100%-correlated culprit Bob must rank #1');
+
+  // 4. Dashboard UI includes version gate input, new event tags, and drop correlation summary
+  const html = renderDashboardHtml({ boardTitle: 'Adv Audit' });
+  assert.ok(html.includes('setMinClientVer'));
+  assert.ok(html.includes("'session.wipe'"));
+  assert.ok(html.includes("'version.blocked'"));
+  assert.ok(html.includes('dropCorrelation'));
+
+  db.close();
+});

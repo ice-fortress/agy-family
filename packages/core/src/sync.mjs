@@ -87,7 +87,7 @@ export function diffSyncBuckets(buckets, syncedHashes = null, { fullSync = false
 export async function buildSyncPayload({
   deviceId,
   clientKind = 'cli',
-  clientVersion = '0.6.44',
+  clientVersion = '0.6.45',
   home,
   roots = null,
   sourceFilter = 'all',
@@ -187,13 +187,30 @@ export async function buildSyncPayload({
     now,
   });
 
+  const effectiveDeviceId = String(deviceId || deriveAnonymousDeviceId()).slice(0, 32);
+  const canSendOdometer = Boolean(scan.complete && !(attr.pausedByMismatch && diff.buckets.length === 0));
+  const sessionCutoffMs = now - 30 * 24 * 60 * 60 * 1000;
+  // Anonymous per-conversation odometer: hashes `deviceId|source:filename` locally so zero filenames/paths leave the device.
+  const sessionWatermarks = canSendOdometer && Array.isArray(scan.fileSummaries)
+    ? scan.fileSummaries
+        .filter((f) => (Number(f.steps) || 0) >= 2 && (!f.lastTsMs || f.lastTsMs >= sessionCutoffMs))
+        .sort((a, b) => (Number(b.lastTsMs) || 0) - (Number(a.lastTsMs) || 0) || (Number(b.steps) || 0) - (Number(a.steps) || 0))
+        .slice(0, 64)
+        .map((f) => ({
+          id: createHash('sha256').update(`${effectiveDeviceId}|${f.source}:${f.file}`).digest('hex').slice(0, 12),
+          steps: Math.max(0, Math.floor(Number(f.steps) || 0)),
+          tokens: Math.max(0, Math.floor(Number(f.tokens) || 0)),
+          lastTsMs: Math.max(0, Math.floor(Number(f.lastTsMs) || 0)),
+        }))
+    : null;
+
   const payload = {
     schemaVersion: 1,
     syncMode: useDelta ? 'delta' : 'full',
-    deviceId: String(deviceId || deriveAnonymousDeviceId()).slice(0, 32),
+    deviceId: effectiveDeviceId,
     client: {
       kind: clientKind === 'extension' ? 'extension' : 'cli',
-      version: String(clientVersion || '0.6.44').slice(0, 24),
+      version: String(clientVersion || '0.6.45').slice(0, 24),
       ...(platformLabel ? { platform: platformLabel } : {}),
     },
     account: {
@@ -205,10 +222,8 @@ export async function buildSyncPayload({
     ...(scan.complete && ['verified', 'unbound', 'mismatch'].includes(effectiveStatus) && lookbackDays >= 7
       ? { usageThroughAt: now } : {}),
     lookbackDays: Math.max(1, Number(lookbackDays) || DEFAULT_LOOKBACK_DAYS),
-    odometer:
-      !scan.complete || (attr.pausedByMismatch && diff.buckets.length === 0)
-        ? null
-        : scan.odometer || { dbFiles: 0, allTimeSteps: 0, allTimeTokens: 0 },
+    odometer: canSendOdometer ? scan.odometer || { dbFiles: 0, allTimeSteps: 0, allTimeTokens: 0 } : null,
+    ...(sessionWatermarks ? { sessionWatermarks } : {}),
     ...(subscriptionQuota ? { subscriptionQuota } : {}),
     buckets: diff.buckets,
   };
@@ -264,7 +279,7 @@ async function postSyncBatch(endpoint, token, payload, fetchFn, timeoutMs) {
 
 export async function pushSyncPayload({ url, token, payload, fetchFn = globalThis.fetch, timeoutMs = 15_000, onBatchAccepted, assertCurrent } = {}) {
   const endpoint = `${normalizeBaseUrl(url)}/api/sync`;
-  const { buckets = [], odometer, subscriptionQuota, usageThroughAt, ...common } = payload;
+  const { buckets = [], odometer, sessionWatermarks, subscriptionQuota, usageThroughAt, ...common } = payload;
   let acceptedBuckets = 0;
   let integrityBlocked = 0;
   let masterQuotaUpdated = false;
@@ -276,7 +291,7 @@ export async function pushSyncPayload({ url, token, payload, fetchFn = globalThi
     assertCurrent?.();
     // A failed or partially accepted earlier batch cannot be covered by the final one.
     const covered = last && usageThroughAt && acceptedBuckets === offset && !integrityBlocked;
-    const body = { ...common, ...(last ? { odometer, subscriptionQuota } : {}), ...(covered ? { usageThroughAt } : {}), buckets: batch };
+    const body = { ...common, ...(last ? { odometer, ...(sessionWatermarks ? { sessionWatermarks } : {}), subscriptionQuota } : {}), ...(covered ? { usageThroughAt } : {}), buckets: batch };
     const { acceptedBucketIndexes, integrityBlockedBucketIndexes, ...result } = await postSyncBatch(endpoint, token, body, fetchFn, timeoutMs);
     acceptedBuckets += result.acceptedBuckets;
     integrityBlocked += result.integrityBlocked || 0;

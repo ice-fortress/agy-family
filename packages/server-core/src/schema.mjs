@@ -71,9 +71,21 @@ export const SCHEMA_STATEMENTS = Object.freeze([
     last_all_time_steps INTEGER NOT NULL DEFAULT 0,
     last_all_time_tokens INTEGER NOT NULL DEFAULT 0,
     last_nonzero_at INTEGER,
+    session_watermarks_json TEXT,
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (member_id, device_id)
   )`,
+  `CREATE TABLE IF NOT EXISTS quota_drop_snapshots (
+    id TEXT PRIMARY KEY,
+    pool TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    drop_pct REAL NOT NULL,
+    remaining_pct REAL NOT NULL,
+    reported_usd REAL NOT NULL DEFAULT 0,
+    member_states_json TEXT NOT NULL,
+    detected_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_quota_drop_snapshots_time ON quota_drop_snapshots (detected_at DESC)`,
   `CREATE TABLE IF NOT EXISTS integrity_events (
     id TEXT PRIMARY KEY,
     member_id TEXT NOT NULL,
@@ -181,6 +193,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   boardViewKey: '',
   maskPublicEmail: true,
   maskPublicIp: true,
+  minClientVersion: '',
 });
 
 export async function ensureSchema(db) {
@@ -204,6 +217,7 @@ export async function ensureSchema(db) {
     'ALTER TABLE members ADD COLUMN email_address TEXT',
     'ALTER TABLE members ADD COLUMN last_email_hash TEXT',
     'ALTER TABLE members ADD COLUMN last_account_status TEXT',
+    'ALTER TABLE device_odometers ADD COLUMN session_watermarks_json TEXT',
   ]) {
     try {
       await db.run(colSql);

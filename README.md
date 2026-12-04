@@ -148,6 +148,18 @@ This installs the zero-dependency `agy-family` CLI and registers a global **`/fa
 
 ---
 
+## 4. AI Agent Skill (Let Your AI Deploy, Manage & Troubleshoot)
+
+This repository includes a standard Agent Skill at [`skills/agy-family/SKILL.md`](./skills/agy-family/SKILL.md) (with full CLI/Docker/troubleshooting manual in [`REFERENCE.md`](./skills/agy-family/REFERENCE.md)). Install it into Antigravity, Claude Code, Codex, or Cursor so your AI assistant can guide deployment, invite creation, member onboarding, and diagnostics out of the box:
+
+```sh
+npx skills add xy-tuoren/agy-family
+```
+
+Members who run `agy-family join` or `agy-family hook on` also receive the built-in `/family` skill automatically at `~/.gemini/skills/family/SKILL.md`.
+
+---
+
 ## Development
 
 ```sh

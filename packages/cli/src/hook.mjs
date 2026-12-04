@@ -35,23 +35,38 @@ const VALID_PERIODS = new Set(['today', '7d', 'cycle', '30d']);
 
 export const FAMILY_SKILL_MD = `---
 name: family
-description: View Google Family Group Antigravity usage board, agreed cap progress, sync local stats, or audit last payload inline (zero tokens with PreInvocation hook).
+description: Operate agy-family — view Google Family Group Antigravity usage board, agreed quota progress, sync stats, audit payloads, deploy/upgrade boards, invite members, bind master quota, or troubleshoot sync issues. Use when the user runs /family or asks to deploy, join, manage, inspect, or debug agy-family.
 ---
 <!-- agy-family: managed skill -->
 
-# /family — Google Family Group Usage Board
+# /family — Google Family Group Usage Board (\`agy-family\`)
 
-When the \`agy-family\` \`PreInvocation\` hook is active in \`~/.gemini/config/hooks.json\`, bare commands such as:
-- \`/family\` or \`/family today|7d|cycle|30d\`
-- \`/family ls\` (list hosted & joined family groups, URLs, and bound accounts)
-- \`/family open [group]\` (passwordless one-time browser login link)
-- \`/family sync\` or \`/family sync --full\`
-- \`/family audit\`
-- \`/family join agyfam://join?d=...\`
-- \`/family leave\`
-are intercepted locally before calling the model (**0 tokens**).
+## Zero-Token Slash Commands (Intercepted by \`PreInvocation\` Hook)
 
-If this skill reaches the model (for example, when the user asks a follow-up question like \`/family why did usage spike today?\` or the hook is disabled), run \`agy-family status\` (or \`agy-family sync\` / \`agy-family audit\`) via shell command and answer concisely.
+When the \`agy-family\` \`PreInvocation\` hook is active in \`~/.gemini/config/hooks.json\`, bare commands are handled locally before calling the model (**0 tokens**):
+- \`/family\` or \`/family today|7d|cycle|30d\` — leaderboard & personal quota progress
+- \`/family ls\` — list hosted & joined family groups, URLs, bound accounts & members
+- \`/family open [group]\` — passwordless one-time browser login link
+- \`/family sync\` or \`/family sync --full\` — trigger immediate delta or full sync
+- \`/family audit\` — inspect the exact last uploaded JSON payload
+- \`/family join agyfam://join?d=...\` / \`/family leave\`
+
+## When This Skill Reaches the Model
+
+Never print or expose secrets (\`AGY_FAMILY_ADMIN_KEY\`, \`host.json\`/\`hosts.json\` \`adminKey\`, \`client.json\` bearer tokens, or Google OAuth/keychain credentials).
+
+### Common CLI Workflows (Node.js >= 22.13)
+- **Check / sync / audit**: \`agy-family status --period 7d\`, \`agy-family sync --refresh-quota\`, \`agy-family audit\`, \`agy-family ls\`, \`agy-family open\`
+- **Manager deploy or upgrade (Cloudflare Workers + D1)**:
+  \`npm i -g agy-family@latest && agy-family deploy --self --member "<Name>" --email "<gmail>"\`
+- **Bind master quota / invite member / link board**:
+  \`agy-family master bind\` · \`agy-family invite "<Name>" --email "<gmail>" --quota 20\` · \`agy-family host link --url <url> --admin-key <key>\`
+- **Member join / upgrade / uninstall**:
+  \`npm i -g agy-family && agy-family join "agyfam://join?d=..."\` · \`npm i -g agy-family@latest && agy-family hook on\` · \`agy-family uninstall\`
+- **Quick diagnostics**:
+  - \`Invalid or revoked member token\`: ask manager for a fresh invite and re-run \`agy-family join "..."\`.
+  - \`mismatch\` (\`非家庭组号 · 免计\`): active Google account differs from bound family email; non-family usage is safely excluded.
+  - Outdated client (\`旧版\`): upgrade with \`npm i -g agy-family@latest && agy-family hook on\`.
 `;
 
 function shQuote(value) {
@@ -686,7 +701,7 @@ export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(),
   const { payload, scan, nextSyncedHashes, nextAccountLedger } = await buildSyncPayload({
     deviceId,
     clientKind: 'cli',
-    clientVersion: '0.6.37',
+    clientVersion: '0.6.38',
     home,
     fileCache: cache,
     syncedHashes: prevHashes,

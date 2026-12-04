@@ -1,0 +1,103 @@
+# agy-family Reference Manual
+
+Detailed command reference, deployment alternatives, multi-group management, quota synchronization model, and troubleshooting decision tree for AI agents operating `agy-family`.
+
+## 1. Complete CLI Command Reference
+
+### Overview & Passwordless Access
+- `agy-family ls [--offline] [--json]` — List all hosted and joined family groups, URLs, bound accounts, members, and hook status.
+- `agy-family open [group] [--joined] [--link] [--readonly] [--ttl 60]` — Open a board via a one-time CLI login ticket (sets a 7-day `HttpOnly` cookie; `--link` prints a 5-minute single-use URL for mobile).
+
+### Member Commands
+- `agy-family join <agyfam://join?...> [--no-hook]` — Verify invite, store credentials in `~/.config/agy-family/client.json`, run initial sync, and register `/family` skill + `PreInvocation` / `Stop` hooks in `~/.gemini/config/hooks.json`.
+- `agy-family sync [--dry-run] [--watch] [--full] [--refresh-quota] [--no-probe] [--quiet]` — Scan local Antigravity Desktop IDE & CLI SQLite conversation databases (including live `-wal` frames and context-compacted `status = 5` steps), upload delta buckets, and refresh personal 5h/weekly Cloud Code quota.
+- `agy-family status [--period today|7d|cycle|30d] [--group <name|index>] [--url <url>] [--view-key <key>]` — Print family leaderboard and personal quota progress in terminal.
+- `agy-family audit` — Print the exact last uploaded JSON payload (`~/.config/agy-family/last-payload.json`).
+- `agy-family pricing [sync]` — Inspect or refresh the 3-tier pricing table (`customPricing` > live `models.dev` / `litellm` cache > built-in rates).
+- `agy-family hook [on|off|status]` — Enable, disable, or inspect the `/family` skill and Antigravity hooks.
+- `agy-family leave` — Disconnect this device and delete the local member token.
+- `agy-family uninstall` — Remove hooks, `/family` skill, and local credentials cleanly.
+
+### Manager / Hosting Commands
+- `agy-family deploy [--name agy-family] [--title "..."] [--admin-key <key>] [--self] [--member <name>] [--email <gmail>]` — One-command idempotent deploy or upgrade to Cloudflare Workers + D1 (stages worker bundle internally, runs D1 migrations, sets secrets, syncs live pricing).
+- `agy-family host [show|ls|use <group>|link|unlink [group]]` — Manage multiple hosted family boards on one machine.
+  - Link an existing browser-deployed or Docker board:
+    `agy-family host link --url https://<your-board> --admin-key <adm_key> [--name <alias>]`
+- `agy-family master [bind|sync|set|status|unlink] [--group <group>] [--email <gmail>] [--refresh]` — Bind master Google account, chain the passive `statusLine` tap without overwriting existing status bars (e.g. `agy-bar`), or push/inspect master subscription quota.
+- `agy-family invite <name> [--group <group>] [--email <gmail>] [--quota <pct>] [--role member|manager]` — Create a member slot (max 6 active members: 1 manager + up to 5 members) and print a ready-to-paste join command.
+- `agy-family serve [--port 8787] [--db path] [--admin-key <key>] [--title "..."]` — Run the zero-dependency Node.js built-in SQLite server locally or on a VPS.
+
+## 2. Alternative Deployment Options
+
+### Option A: 1-Click Browser Deploy to Cloudflare Workers + D1
+1. Direct the user to:
+   `https://deploy.workers.cloudflare.com/?url=https://github.com/xy-tuoren/agy-family`
+2. Cloudflare forks the repo, provisions a free D1 database, prompts for `AGY_FAMILY_ADMIN_KEY`, and deploys (schema initializes automatically on first request).
+3. Optional: link the deployed URL locally with `agy-family host link --url <url> --admin-key <key>` so the manager can run `agy-family invite`, `agy-family open`, and `agy-family deploy` from CLI.
+
+### Option B: Docker / VPS Self-Hosting (Prebuilt Multi-Arch GHCR Image)
+One-line installer (generates strong random `AGY_FAMILY_ADMIN_KEY`, writes `~/agy-family/.env` with `0600` permissions, pulls `ghcr.io/xy-tuoren/agy-family:latest`, verifies `/health`):
+```sh
+curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/docker-deploy.sh | bash
+```
+Or direct `docker run`:
+```sh
+export AGY_FAMILY_ADMIN_KEY="$(openssl rand -hex 32)"
+docker run -d --name agy-family --restart unless-stopped \
+  -p 8787:8787 \
+  -e AGY_FAMILY_ADMIN_KEY \
+  -e BOARD_TITLE="Antigravity Family Board" \
+  -v agy_family_data:/data \
+  ghcr.io/xy-tuoren/agy-family:latest
+```
+
+### Option C: Local Quick Run
+```sh
+agy-family serve --port 8787
+# Or inside a cloned repo:
+HOST=127.0.0.1 npm run serve
+```
+
+## 3. Architecture, Quota Math & Sync Mechanics
+
+- **Shared Weekly Pool Attribution**: Google One AI Pro / AI Ultra family members share the same weekly Gemini and Claude (`3p`) reset windows. The server reconciles master and verified member quota observations monotonically (`reconcileFamilySubscriptionQuota`), computes total pool consumed (`100% - weeklyRemainingPct`), and splits it across members in proportion to each member's reported reference USD in that pool since `weeklyResetAt - 7d`.
+- **Same-Denominator Member Progress**: Board and alerts express progress as `已用 X% / 限额 Y%` (both percentages of the shared family pool), showing multiples (`超出 4.0×`) when over limit instead of ambiguous `>100%` percentages.
+- **Step Scanning & Compaction Safety**: Clients read `steps WHERE step_type = 15 AND status IN (3, 5, 6, 7) AND metadata IS NOT NULL` strictly read-only. Including `status = 5` retains turns archived by Antigravity automatic context compaction so long sessions stay strictly monotonic without undercounting or false rollback alarms.
+- **Account Isolation (SHA-256 Email Binding)**: When a member has a bound family Gmail, the client hashes the active local Antigravity email (Desktop `app_storage.json` / `state.vscdb` and CLI `~/.gemini/jetski-standalone-oauth-token`) locally with SHA-256. While logged into a non-family account, usage deltas accumulate in `~/.config/agy-family/account-ledger.json` (`excluded`) and upload pauses (`mismatch`), resuming cleanly when switching back.
+- **Sync Interval Policy**: Board managers configure one shared interval (`15`–`3600` seconds, default `180s`). Clients automatically adopt the board's interval from each `POST /api/sync` response.
+- **Device Identity Telemetry**: Each machine persists an anonymous ID in `~/.config/agy-family/device-id`. The board displays a privacy-safe 4-char suffix (`#xxxx`), platform, IP/geo (masked by default unless manager enables full display), registered device count, and a 24h `新设备` badge when a member switches to a 2nd+ device.
+
+## 4. Troubleshooting Decision Tree
+
+1. **Member shows `离线` or data is stale**:
+   - Check Node version (`node -v`, must be `>= 22.13.0`) and CLI version (`agy-family --version`).
+   - Run `agy-family sync --refresh-quota` and inspect stderr/output.
+   - Check `~/.config/agy-family/last-result.json` and `sync-schedule.json` (do **not** print `client.json` tokens).
+   - Verify hooks are installed: `agy-family hook status`. If missing, run `agy-family hook on`.
+2. **`Error: Invalid or revoked member token.`**:
+   - The manager rotated the member's token or recreated the slot. Obtain a fresh `agyfam://join?...` URI and re-run `agy-family join "..."`. Re-joining the same member preserves local exclusion offsets.
+3. **Member shows `非家庭组号 · 免计` (`mismatch`)**:
+   - Verify which account is active in Antigravity Desktop IDE / `agy` CLI (`agy-family ls`).
+   - If the user intentionally switched to a personal/Ultra account, no action is needed — isolation is working properly.
+   - If the bound email on the board is wrong, update it in Admin Console → Members.
+4. **Quota shows `5h 100%` unexpectedly or weekly % lags**:
+   - Expired 5h windows auto-reset visually to `100%` once `resetAt <= now` until the next client sync.
+   - Run `agy-family sync --refresh-quota` on a machine logged into the family account (reads OS keychain / Windows Credential Manager or `~/.gemini/jetski-standalone-oauth-token` and queries Google Cloud Code directly; obeys 120s backoff on HTTP 429).
+5. **Risk / integrity alert appears on board**:
+   - Expand the member row or open Admin Console → Notifications/Audit for the plain-language explanation.
+   - Server always protects historical usage with monotonic `MAX()`. Alerts trigger only on material wipes (corroborated DB deletion, single-hour drop `>= 50%` & `>= $3`, multi-hour drop `>= $5`, or significant unattributed shared-pool drops).
+   - If triggered by an old client (`< v0.6.34`) during context compaction, upgrade that client (`npm i -g agy-family@latest && agy-family hook on`) and optionally clear historical noise in Admin Console → Audit (`清空记录`).
+
+## 5. Local Files & Config Paths (Read Safely)
+
+All local state lives in `~/.config/agy-family/`:
+- `client.json` (**SECRET** — contains member bearer token; never print raw file)
+- `host.json` / `hosts.json` (**SECRET** — contains `adminKey`; never print raw file)
+- `master.json` — bound master email hash & display label
+- `device-id` — anonymous per-machine ID
+- `last-payload.json` — last uploaded privacy-safe JSON payload (safe to inspect via `agy-family audit`)
+- `last-result.json` — last server sync acknowledgement
+- `quota-cache.json` — cached per-account 5h/weekly quota percentages & reset timestamps
+- `sync-schedule.json` — last auto-sync timestamp & server-pushed interval
+- `account-ledger.json` — per-bucket exclusion offsets for non-family account isolation
+- `scan-cache.json` — SQLite scan cache (versioned; safe to delete to force clean rescan)

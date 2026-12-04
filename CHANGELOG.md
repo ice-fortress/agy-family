@@ -2,6 +2,12 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.38] - 2026-12-03
+
+### Added & Improved
+- **Standard Agent Skill for AI-guided deployment & operations (`skills/agy-family/SKILL.md`, `skills/agy-family/REFERENCE.md`)**: Added an installable Agent Skill (`npx skills add xy-tuoren/agy-family`, also bundled in the npm package) covering Cloudflare/Docker/VPS deployment, master quota binding, member invites, `/family` commands, secret-handling guardrails, and troubleshooting.
+- **Upgraded built-in `/family` skill & docs (`packages/cli/src/hook.mjs`, `README.md`, `README.zh-CN.md`)**: Expanded auto-installed `~/.gemini/skills/family/SKILL.md` with manager deployment/invite/troubleshooting quick reference and documented Agent Skill installation in both READMEs.
+
 ## [0.6.37] - 2026-12-03
 
 ### Improved

@@ -127,7 +127,7 @@ HOST=127.0.0.1 npm run serve
 
 ---
 
-## 二、家庭成员加入（1 行命令，IDE 与 CLI 同时生效）
+## 三、家庭成员加入（1 行命令，IDE 与 CLI 同时生效）
 
 ### 统一 CLI + 原生 `/family` 零 Token 指令（通吃 Antigravity IDE 与 `agy` CLI）
 
@@ -150,11 +150,23 @@ curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/i
 - `/family` 或 `/family 7d` / `/family cycle` — **0 Token 消耗、毫秒级直接查看**家庭组实时用量榜与个人额度进度；
 - `/family sync` — 立即手动增量同步；
 - `/family audit` — 查看最近一次上报的原始 JSON（隐私审计）；
-- 每轮对话结束自动后台增量同步（防抖非阻塞），关掉 IDE 也由系统定时器保持在线；随时 `agy-family uninstall` 一键彻底清理。
+- 每轮对话结束自动后台增量同步（防抖非阻塞）；随时 `agy-family uninstall` 一键彻底清理。
 
 ---
 
-## 三、家庭成员隐私承诺与透明边界
+## 四、AI Agent Skill（让 AI 一步帮你部署、邀请与排障）
+
+仓库内置了标准 Agent Skill（[`skills/agy-family/SKILL.md`](./skills/agy-family/SKILL.md) + 完整参考手册 [`REFERENCE.md`](./skills/agy-family/REFERENCE.md)），新用户可以直接装到 Antigravity / Claude Code / Codex / Cursor，把需求丢给 AI 即可全程自动完成部署、邀请、加入和排障：
+
+```sh
+npx skills add xy-tuoren/agy-family
+```
+
+已经安装 CLI 并执行过 `agy-family join` 或 `agy-family hook on` 的用户，本机 `~/.gemini/skills/family/SKILL.md` 也会自动同步内置操作指南与 `/family` 零 Token 指令说明。
+
+---
+
+## 五、家庭成员隐私承诺与透明边界
 
 | 问题 | `agy-family` 的做法 |
 | :--- | :--- |

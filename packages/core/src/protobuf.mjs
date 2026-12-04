@@ -118,7 +118,7 @@ function decodeTimestampMs(buf) {
   }
 }
 
-export function parseStepUsageMetadata(metadata, { source = 'desktop' } = {}) {
+export function parseStepUsageMetadata(metadata, { source = 'desktop', onUnreadable } = {}) {
   if (!metadata) return null;
   try {
     const f = decodePbFields(metadata);
@@ -136,7 +136,7 @@ export function parseStepUsageMetadata(metadata, { source = 'desktop' } = {}) {
       decodeTimestampMs(f[7]) ??
       decodeTimestampMs(f[1]) ??
       null;
-    if (!ts || ts <= 0) return null;
+    if (!ts || ts <= 0) { onUnreadable?.(); return null; }
 
     return {
       ts,
@@ -148,6 +148,7 @@ export function parseStepUsageMetadata(metadata, { source = 'desktop' } = {}) {
       thinking,
     };
   } catch {
+    onUnreadable?.();
     return null;
   }
 }

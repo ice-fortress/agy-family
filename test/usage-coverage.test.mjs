@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import { buildSyncPayload, pushSyncPayload } from '../packages/core/src/sync.mjs';
+import { formatPendingWindow } from '../packages/core/src/quota-display.mjs';
+import { clientConfigDir, pushClientSync, readJsonSafe } from '../packages/cli/src/client-state.mjs';
+import { drainPendingSync, wakePendingSync } from '../packages/cli/src/pending-sync.mjs';
+import { handleStop, installAntigravityIntegration, handlePreInvocation } from '../packages/cli/src/hook.mjs';
+import { createApp } from '../packages/server-core/src/index.mjs';
+import { createSqliteAdapter } from '../packages/server-node/src/db-sqlite.mjs';
+import { makeStepMetadata } from './fixtures/usage.mjs';
+
+function profile(t) {
+  const home = mkdtempSync(join(tmpdir(), 'agf-coverage-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  mkdirSync(clientConfigDir(home), { recursive: true });
+  return home;
+}
+
+const hour = 3_600_000;
+const origin = 'https://family.test';
+const scanFields = (now) => ({ syncedAt: now, usageThroughAt: now, lookbackDays: 31,
+  odometer: { dbFiles: 1, allTimeSteps: 1, allTimeTokens: 6000 } });
+
+test('two members: an offline final turn within the interval is recovered, counted once, and releases pending quota alerts', async (t) => {
+  const home = profile(t);
+  const db = createSqliteAdapter(':memory:');
+  t.after(() => db.close());
+  let clock = Date.UTC(2026, 8, 10, 12, 10);
+  const weeklyReset = clock + 5 * 24 * hour;
+  const fiveHourReset = clock + 3 * hour;
+  const app = createApp({ db, nowFn: () => clock, adminKey: 'test', fetchFn: async () => Response.json({ code: 0 }) });
+  const fetchBoard = (url, init) => app(new Request(url, init));
+  const admin = async (path, method, body) => (await fetchBoard(origin + '/api/admin/' + path, { method,
+    headers: { 'X-Admin-Key': 'test', 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+  const board = async () => (await fetchBoard(origin + '/api/board')).json();
+  const alice = await admin('members', 'POST', { name: 'Alice', role: 'manager', quotaPct: 20 });
+  const bob = await admin('members', 'POST', { name: 'Bob' });
+  await admin('settings', 'PATCH', { webhookUrl: 'https://open.feishu.cn/open-apis/bot/v2/hook/test', webhookType: 'feishu' });
+  const quota = (fraction) => ({ observedAt: clock, buckets: {
+    'gemini-weekly': { remainingFraction: fraction, resetTime: new Date(weeklyReset).toISOString() },
+    'gemini-5h': { remainingFraction: 1, resetTime: new Date(fiveHourReset).toISOString() },
+  } });
+  const managerSync = (fraction, buckets) => pushSyncPayload({ url: origin, token: alice.token, fetchFn: fetchBoard,
+    payload: { deviceId: 'alice_desktop', ...scanFields(clock), subscriptionQuota: quota(fraction), buckets } });
+  await managerSync(0.80, [{ hourMs: clock, source: 'cli', model: 'Gemini 4 Neon', inputTokens: 6000, steps: 1 }]);
+
+  const cfg = { url: origin, token: bob.token, memberId: bob.member.id, deviceId: 'bob_laptop' };
+  const configDir = clientConfigDir(home);
+  writeFileSync(join(configDir, 'client.json'), JSON.stringify(cfg));
+  const conversations = join(home, '.gemini', 'antigravity-cli', 'conversations');
+  mkdirSync(conversations, { recursive: true });
+  const local = new DatabaseSync(join(conversations, 'example.db'));
+  t.after(() => local.close());
+  local.exec('CREATE TABLE steps (step_type INTEGER, status INTEGER, metadata BLOB)');
+  const turn = () => local.prepare('INSERT INTO steps VALUES (15, 3, ?)').run(makeStepMetadata({ tsMs: clock,
+    modelEnum: 1535, input: 1000, output: 0, cacheRead: 0, thinking: 0 }));
+  const workers = [];
+  let failToSpawn = false;
+  const hook = { home, cliPath: '/bin/fixture', spawnFn(_exe, args) {
+    if (failToSpawn) throw new Error('fixture process stopped');
+    workers.push(args[2]); return { pid: process.pid, unref() {} };
+  } };
+  installAntigravityIntegration(hook);
+  let connected = true;
+  let attempts = 0;
+  const posted = [];
+  const drain = () => drainPendingSync({ home, worker: workers.at(-1), getConfig: () => cfg, now: () => clock,
+    wait: async (ms) => {
+      clock += ms;
+      if (attempts >= 2) connected = true;
+      if (clock > weeklyReset - 4 * 24 * hour) throw new Error('worker did not drain');
+    },
+    sync: async () => {
+      attempts++;
+      const scan = await buildSyncPayload({ deviceId: cfg.deviceId, home, now: clock, activeEmailHash: '', refreshPersonalQuota: false,
+        syncedHashes: readJsonSafe(join(configDir, 'synced-hashes.json')) });
+      return pushClientSync({ home, cfg, ...scan, fetchFn: (url, opts) => {
+        if (!connected) throw new Error('offline');
+        const body = JSON.parse(opts.body);
+        posted.push(body.buckets.map((b) => b.steps));
+        return fetchBoard(url, opts);
+      } });
+    } });
+  turn(); handleStop(hook); await drain();
+  const firstAt = clock;
+  clock += 60_000;
+  turn(); connected = false; failToSpawn = true; handleStop(hook);
+  assert.equal(workers.length, 1);
+  // A new process recovers the durable marker without receiving another Stop.
+  failToSpawn = false; wakePendingSync({ ...hook, cfg });
+  assert.equal(workers.length, 2);
+  await managerSync(0.72, []);
+  const legacy = await pushSyncPayload({ url: origin, token: bob.token, fetchFn: fetchBoard,
+    payload: { deviceId: cfg.deviceId, client: { version: '0.6.42' }, buckets: [] } });
+  assert.equal(legacy.usageThroughAt, null);
+  const pending = await board();
+  const window = pending.summary.quotaWindows.find((w) => w.pool === 'gemini-weekly');
+  assert.deepEqual([window.previousPct, window.remainingPct, window.dropPct, window.coveredMembers, window.memberCount], [80, 72, 8, 1, 2]);
+  assert.match(formatPendingWindow(window), /80% → 72%（下降 8 个百分点）/);
+  assert.equal(pending.summary.totalSteps, 2);
+  assert.equal(pending.summary.totalTokens, 7000);
+  assert.ok(pending.members.every((m) => m.quotaStatus === 'pending' && m.quotaUsedPct === null));
+  const device = pending.members.find((m) => m.id === bob.member.id).recentDevices[0];
+  assert.equal(device.usageThroughAt, firstAt);
+  assert.equal(device.lastSeenAt, clock);
+  const pendingDetail = await (await fetchBoard(origin + '/api/board/member/' + alice.member.id)).json();
+  assert.equal(pendingDetail.quota.subscription.gemini.status, 'pending');
+  const alerts = () => db.all("SELECT kind FROM alert_log WHERE kind='quota.subscription.over'");
+  assert.equal((await alerts()).length, 0);
+  const slash = await handlePreInvocation({ lastUserInput: '/family', invocationNum: 0 }, { home, fetchFn: fetchBoard });
+  assert.match(slash.injectSteps[0].systemMessage.metadata.user_markdown, /家庭额度待核对.*8 个百分点/);
+
+  await drain();
+  const done = await board();
+  const a = done.members.find((m) => m.id === alice.member.id);
+  const b = done.members.find((m) => m.id === bob.member.id);
+  assert.deepEqual(posted, [[1], [2]]);
+  assert.equal(attempts, 3);
+  assert.deepEqual([done.summary.totalTokens, done.summary.totalSteps, b.steps], [8000, 3, 2]);
+  assert.deepEqual([a.poolUsedPct, a.quotaStatus, b.poolUsedPct], [21, 'over', 7]);
+  assert.ok(b.recentDevices[0].usageThroughAt >= window.observedAt);
+  assert.equal((await alerts()).length, 1, 'the last device triggers an alert for the idle manager');
+  await drain();
+  assert.equal(attempts, 3);
+  assert.equal((await alerts()).length, 1);
+});
+
+test('failed reads, restricted scans, and changed but unreadable cached DBs cannot establish coverage', async (t) => {
+  const home = profile(t);
+  const dir = join(home, 'conversations');
+  mkdirSync(dir);
+  const file = join(dir, 'example.db');
+  writeFileSync(file, 'first');
+  let reader = { readStepMetadata: () => [makeStepMetadata({ tsMs: Date.now() })] };
+  const scan = (opts) => buildSyncPayload({ home, roots: [{ dir, source: 'cli' }], reader, activeEmailHash: '', refreshPersonalQuota: false, ...opts });
+  const first = await scan();
+  assert.ok(first.payload.usageThroughAt);
+  assert.equal((await scan({ sourceFilter: 'cli' })).payload.usageThroughAt, undefined);
+  assert.equal((await scan({ lookbackDays: 1 })).payload.usageThroughAt, undefined);
+  writeFileSync(file, 'modified');
+  reader = { readStepMetadata() { throw new Error('fixture read failure'); } };
+  const partial = await scan({ fileCache: first.scan.nextCache });
+  assert.equal(partial.scan.entries.length, 1, 'cached entries survive failed reads');
+  assert.equal(partial.scan.complete, false);
+  assert.equal(partial.payload.usageThroughAt, undefined);
+  assert.equal(partial.payload.odometer, null);
+  reader = { readStepMetadata: () => [Buffer.from([0xff])] };
+  assert.equal((await scan()).scan.complete, false);
+});
+
+test('coverage is sent only on the final batch and withheld after a partial acknowledgement', async () => {
+  const calls = [];
+  const at = Date.now();
+  const payload = { deviceId: 'fixture', ...scanFields(at), buckets: Array.from({ length: 1001 }, () => ({ steps: 1 })) };
+  for (const skipped of [1, 0]) {
+    await pushSyncPayload({ url: origin, token: 'fixture', payload, fetchFn: async (_url, opts) => {
+      const b = JSON.parse(opts.body); calls.push(b.usageThroughAt);
+      return Response.json({ ok: true, acceptedBuckets: b.buckets.length - (b.buckets.length === 1000 ? skipped : 0) });
+    } });
+  }
+  assert.deepEqual(calls, [undefined, undefined, undefined, at]);
+});

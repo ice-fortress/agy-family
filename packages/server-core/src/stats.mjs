@@ -16,6 +16,7 @@ import {
 import { normalizeModelName } from '../../core/src/protobuf.mjs';
 import { clampSyncIntervalSeconds } from '../../core/src/sync-interval-policy.mjs';
 import { DEFAULT_SETTINGS, MAX_FAMILY_MEMBERS } from './schema.mjs';
+import { assessQuotaWindows, deviceCoverageSql } from './usage-coverage.mjs';
 import { sendDedupedAlert } from './webhooks.mjs';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -420,9 +421,64 @@ function pickConsensusPlanTier(masterRow, memberEntries) {
   return best;
 }
 
-function reconcileQuotaBucket(candidates, { now, maxAgeMs }) {
+function filterOutlierCandidates(list, { now, poolKey = '' }) {
+  const outliers = [];
+  if (!Array.isArray(list) || list.length < 2) {
+    return { kept: list || [], outliers };
+  }
+  const freshMasters = list.filter((c) => c.isMaster && c.observedAt > 0 && now - c.observedAt <= 60 * 60_000);
+  const kept = [];
+  for (const c of list) {
+    if (c.isMaster) {
+      kept.push(c);
+      continue;
+    }
+    // 1. Authoritative master guard: if master observed the SAME reset window within 60m AND at/after
+    //    (or within 10m of) this member's observation, weekly/5h remaining % cannot jump back UP by >= 25%.
+    const conflictingMaster = freshMasters.find(
+      (m) => c.observedAt <= m.observedAt + 10 * 60_000 && m.effPct - c.effPct >= 25,
+    );
+    if (conflictingMaster) {
+      outliers.push({
+        poolKey,
+        memberId: c.memberId,
+        memberName: c.memberName,
+        claimedPct: roundPct(c.effPct),
+        referencePct: roundPct(conflictingMaster.effPct),
+        referenceSource: 'master',
+        observedAt: c.observedAt,
+      });
+      continue;
+    }
+    // 2. Peer consensus guard: if 2+ other distinct members observed within 15m and agree >= 25% higher
+    const corroboratingPeers = list.filter(
+      (p) =>
+        p !== c &&
+        p.memberId !== c.memberId &&
+        Math.abs(p.observedAt - c.observedAt) <= 15 * 60_000 &&
+        p.effPct - c.effPct >= 25,
+    );
+    if (corroboratingPeers.length >= 2) {
+      const medianRef = corroboratingPeers.map((p) => p.effPct).sort((a, b) => a - b)[Math.floor(corroboratingPeers.length / 2)];
+      outliers.push({
+        poolKey,
+        memberId: c.memberId,
+        memberName: c.memberName,
+        claimedPct: roundPct(c.effPct),
+        referencePct: roundPct(medianRef),
+        referenceSource: 'peers',
+        observedAt: c.observedAt,
+      });
+      continue;
+    }
+    kept.push(c);
+  }
+  return { kept: kept.length > 0 ? kept : list, outliers };
+}
+
+function reconcileQuotaBucket(candidates, { now, maxAgeMs, poolKey = '' }) {
   const valid = candidates.filter((c) => c.pct !== null && c.pct !== undefined && Number.isFinite(Number(c.pct)));
-  if (valid.length === 0) return { pct: null, resetAt: null, winner: null };
+  if (valid.length === 0) return { pct: null, resetAt: null, winner: null, outliers: [] };
 
   const fresh = valid.filter((c) => c.observedAt > 0 && now - c.observedAt <= maxAgeMs);
   const pool = fresh.length > 0 ? fresh : valid;
@@ -443,13 +499,15 @@ function reconcileQuotaBucket(candidates, { now, maxAgeMs }) {
   const activeFuture = annotated.filter((c) => c.isActiveFuture);
   if (activeFuture.length > 0) {
     // Pick the active window observed most recently (breaking ties by master priority then later reset),
-    // then reconcile monotonically (minimum remaining %) across all observations in that same reset window (±10 min).
+    // reject physically impossible low-remaining outliers against fresh master/peer consensus,
+    // then reconcile monotonically (minimum remaining %) across valid observations in that same reset window (±10 min).
     const newest = [...activeFuture].sort((a, b) => {
       if (b.observedAt !== a.observedAt) return b.observedAt - a.observedAt;
       if (a.isMaster !== b.isMaster) return a.isMaster ? -1 : 1;
       return b.rawReset - a.rawReset;
     })[0];
-    const sameWindow = activeFuture.filter((c) => Math.abs(c.rawReset - newest.rawReset) <= 10 * 60_000);
+    const sameWindowRaw = activeFuture.filter((c) => Math.abs(c.rawReset - newest.rawReset) <= 10 * 60_000);
+    const { kept: sameWindow, outliers } = filterOutlierCandidates(sameWindowRaw, { now, poolKey });
     sameWindow.sort((a, b) => {
       if (Math.abs(a.effPct - b.effPct) > 0.5) return a.effPct - b.effPct;
       if (b.observedAt !== a.observedAt) return b.observedAt - a.observedAt;
@@ -457,18 +515,19 @@ function reconcileQuotaBucket(candidates, { now, maxAgeMs }) {
       return b.rawReset - a.rawReset;
     });
     const winner = sameWindow[0];
-    return { pct: winner.effPct, resetAt: winner.rawReset, winner };
+    return { pct: winner.effPct, resetAt: winner.rawReset, winner, outliers };
   }
 
-  annotated.sort((a, b) => {
+  const { kept: filtered, outliers } = filterOutlierCandidates(annotated, { now, poolKey });
+  filtered.sort((a, b) => {
     const dt = Math.abs(b.observedAt - a.observedAt);
     if (dt <= 15 * 60_000 && Math.abs(a.effPct - b.effPct) > 0.5) return a.effPct - b.effPct;
     if (b.observedAt !== a.observedAt) return b.observedAt - a.observedAt;
     if (a.isMaster !== b.isMaster) return a.isMaster ? -1 : 1;
     return a.effPct - b.effPct;
   });
-  const winner = annotated[0];
-  return { pct: winner.effPct, resetAt: winner.rawReset, winner };
+  const winner = filtered[0];
+  return { pct: winner.effPct, resetAt: winner.rawReset, winner, outliers };
 }
 
 export function reconcileFamilySubscriptionQuota(allRows = [], membersRaw = [], now = Date.now()) {
@@ -569,10 +628,11 @@ export function reconcileFamilySubscriptionQuota(allRows = [], membersRaw = [], 
       source: s.source,
     }));
 
-  const g5 = reconcileQuotaBucket(buildCands('gemini_5h_pct', 'gemini_5h_reset_at'), { now, maxAgeMs: 12 * HOUR_MS });
-  const gw = reconcileQuotaBucket(buildCands('gemini_weekly_pct', 'gemini_weekly_reset_at'), { now, maxAgeMs: 7 * DAY_MS });
-  const c5 = reconcileQuotaBucket(buildCands('third_party_5h_pct', 'third_party_5h_reset_at'), { now, maxAgeMs: 12 * HOUR_MS });
-  const cw = reconcileQuotaBucket(buildCands('third_party_weekly_pct', 'third_party_weekly_reset_at'), { now, maxAgeMs: 7 * DAY_MS });
+  const g5 = reconcileQuotaBucket(buildCands('gemini_5h_pct', 'gemini_5h_reset_at'), { now, maxAgeMs: 12 * HOUR_MS, poolKey: 'gemini-5h' });
+  const gw = reconcileQuotaBucket(buildCands('gemini_weekly_pct', 'gemini_weekly_reset_at'), { now, maxAgeMs: 7 * DAY_MS, poolKey: 'gemini-weekly' });
+  const c5 = reconcileQuotaBucket(buildCands('third_party_5h_pct', 'third_party_5h_reset_at'), { now, maxAgeMs: 12 * HOUR_MS, poolKey: '3p-5h' });
+  const cw = reconcileQuotaBucket(buildCands('third_party_weekly_pct', 'third_party_weekly_reset_at'), { now, maxAgeMs: 7 * DAY_MS, poolKey: '3p-weekly' });
+  const outliers = [...(g5.outliers || []), ...(gw.outliers || []), ...(c5.outliers || []), ...(cw.outliers || [])];
 
   const winners = [g5.winner, gw.winner, c5.winner, cw.winner].filter(Boolean);
   const latestObservedAt = winners.length > 0
@@ -627,11 +687,14 @@ export function reconcileFamilySubscriptionQuota(allRows = [], membersRaw = [], 
     masterSubscriptionQuota: {
       ...evaluated,
       syncMode,
+      windowObservedAt: { 'gemini-5h': g5.winner?.observedAt, 'gemini-weekly': gw.winner?.observedAt,
+        '3p-5h': c5.winner?.observedAt, '3p-weekly': cw.winner?.observedAt },
       contributorCount: contributors.length,
       contributors: contributors.map((c) => ({ name: c.name, role: c.role, observedAt: c.observedAt })),
       latestContributorName: contributors[0]?.name || '',
     },
     memberQuotasById,
+    outliers,
   };
 }
 
@@ -739,7 +802,7 @@ export function classifyQuotaPoolForModel(rawModel) {
   ) {
     return 'thirdParty';
   }
-  return 'gemini';
+  return s.includes('gemini') ? 'gemini' : null;
 }
 
 /**
@@ -750,206 +813,50 @@ export function classifyQuotaPoolForModel(rawModel) {
  *   consumption resets automatically to 0% while all historical `usage_buckets` stay intact in the DB.
  */
 export function computeSubscriptionQuotaAllocation({
-  masterSubscriptionQuota,
-  buckets = [],
-  membersRaw = [],
-  quotasMap = new Map(),
-  settings = {},
-  now = Date.now(),
+  masterSubscriptionQuota, buckets = [], membersRaw = [], devices = [], changes = [], quotasMap = new Map(), settings = {}, now = Date.now(),
 } = {}) {
-  const activeMembers = (membersRaw || []).filter((m) => m && (m.active === undefined || Boolean(m.active)));
-  if (!masterSubscriptionQuota?.configured || activeMembers.length === 0) {
-    return {
-      active: false,
-      pools: null,
-      primaryResetAt: null,
-      primaryResetInMs: null,
-      maxPoolConsumedPct: null,
-      byMemberId: new Map(),
-    };
-  }
-
-  const gFam = masterSubscriptionQuota.gemini || {};
-  const tpFam = masterSubscriptionQuota.thirdParty || {};
-  const hasG = gFam.weeklyPct !== null && gFam.weeklyPct !== undefined && Number.isFinite(Number(gFam.weeklyPct));
-  const hasTp = tpFam.weeklyPct !== null && tpFam.weeklyPct !== undefined && Number.isFinite(Number(tpFam.weeklyPct));
-  if (!hasG && !hasTp) {
-    return {
-      active: false,
-      pools: null,
-      primaryResetAt: null,
-      primaryResetInMs: null,
-      maxPoolConsumedPct: null,
-      byMemberId: new Map(),
-    };
-  }
-
-  const warnPct = Number(settings.warnPct) || 80;
-  const activeIdSet = new Set(activeMembers.map((m) => m.id));
-  const fallbackEq = roundPct(100 / Math.max(1, activeMembers.length));
-
-  const buildPoolSpec = (poolKey, fam, available) => {
-    if (!available) {
-      return {
-        poolKey,
-        available: false,
-        remainingPct: null,
-        consumedPct: 0,
-        resetAt: null,
-        resetInMs: null,
-        cycleStartMs: null,
-        totalPoolUsd: 0,
-        memberUsd: new Map(),
-        allModelsUsd: new Map(),
-        totalAllModelsUsd: 0,
-      };
-    }
-    const remainingPct = roundPct(Math.max(0, Math.min(100, Number(fam.weeklyPct))));
-    const consumedPct = roundPct(Math.max(0, 100 - remainingPct));
-    const resetAt = fam.weeklyResetAt && Number(fam.weeklyResetAt) > now ? Number(fam.weeklyResetAt) : null;
-    const resetInMs = resetAt ? resetAt - now : null;
-    let cycleStartMs = now;
-    if (resetAt) {
-      cycleStartMs = Math.floor((resetAt - 7 * DAY_MS) / HOUR_MS) * HOUR_MS;
-    } else if (consumedPct > 0) {
-      cycleStartMs = now - 7 * DAY_MS;
-    }
-    return {
-      poolKey,
-      available: true,
-      remainingPct,
-      consumedPct,
-      resetAt,
-      resetInMs,
-      cycleStartMs,
-      totalPoolUsd: 0,
-      memberUsd: new Map(),
-      allModelsUsd: new Map(),
-      totalAllModelsUsd: 0,
-    };
-  };
-
-  const specs = {
-    gemini: buildPoolSpec('gemini', gFam, hasG),
-    thirdParty: buildPoolSpec('thirdParty', tpFam, hasTp),
-  };
-
-  for (const b of buckets || []) {
-    if (!b || !activeIdSet.has(b.member_id)) continue;
-    const h = Number(b.bucket_hour_ms);
-    if (!Number.isFinite(h) || h > now + HOUR_MS) continue;
-    const usd = computeBucketUsdServer(b, settings);
-    if (usd <= 0) continue;
-    const modelPool = classifyQuotaPoolForModel(normalizeModelName(b.model));
-
-    for (const key of ['gemini', 'thirdParty']) {
-      const sp = specs[key];
-      if (!sp.available || sp.cycleStartMs === null || h < sp.cycleStartMs) continue;
-      sp.allModelsUsd.set(b.member_id, (sp.allModelsUsd.get(b.member_id) || 0) + usd);
-      sp.totalAllModelsUsd += usd;
-      if (modelPool === key) {
-        sp.memberUsd.set(b.member_id, (sp.memberUsd.get(b.member_id) || 0) + usd);
-        sp.totalPoolUsd += usd;
-      }
-    }
-  }
-
+  const members = membersRaw.filter((m) => m && (m.active === undefined || m.active));
+  const windows = assessQuotaWindows({ quota: masterSubscriptionQuota, changes, devices, members, buckets, now,
+    classify: (model) => classifyQuotaPoolForModel(normalizeModelName(model)) });
+  const quotaWindows = Object.values(windows).map((w) => w.info);
+  const active = members.length > 0 && quotaWindows.length > 0;
+  const waitingForDevices = quotaWindows.some((w) => w.reason === 'coverage');
+  const weekly = ['gemini-weekly', '3p-weekly'].map((key) => windows[key]?.info).filter(Boolean);
+  const primary = [...weekly].sort((a, b) => a.remainingPct - b.remainingPct || a.resetAt - b.resetAt)[0];
+  const poolSummary = (info) => info ? { ...info, available: true, consumedPct: roundPct(100 - info.remainingPct),
+    resetInMs: info.resetAt ? Math.max(0, info.resetAt - now) : null } : { available: false };
   const byMemberId = new Map();
-  for (const m of activeMembers) {
-    const qAlloc = quotasMap.get(m.id) || { quotaPct: fallbackEq, isAutoQuota: true };
-    const safeQuota = Math.max(0.1, Number(qAlloc.quotaPct) || 100);
-
-    const evalForPool = (sp) => {
-      if (!sp.available) {
-        return {
-          poolKey: sp.poolKey,
-          available: false,
-          poolRemainingPct: null,
-          poolConsumedPct: 0,
-          resetAt: null,
-          resetInMs: null,
-          cycleStartMs: null,
-          memberPoolPct: 0,
-          quotaUsedPct: 0,
-          status: 'ok',
-          usedUsd: 0,
-        };
-      }
-      const poolOwnUsd = sp.memberUsd.get(m.id) || 0;
-      const useFallbackAll = sp.totalPoolUsd <= 0 && sp.totalAllModelsUsd > 0;
-      const memberBasisUsd = useFallbackAll ? (sp.allModelsUsd.get(m.id) || 0) : poolOwnUsd;
-      const denomUsd = useFallbackAll ? sp.totalAllModelsUsd : sp.totalPoolUsd;
-
-      let memberPoolPct = 0;
-      let quotaUsedPct = 0;
-      if (sp.consumedPct > 0 && denomUsd > 0 && memberBasisUsd > 0) {
-        memberPoolPct = roundPct(sp.consumedPct * (memberBasisUsd / denomUsd));
-        quotaUsedPct = roundPct((memberPoolPct / safeQuota) * 100);
-      }
-      const status = quotaUsedPct >= 100 ? 'over' : quotaUsedPct >= warnPct ? 'warn' : 'ok';
-      return {
-        poolKey: sp.poolKey,
-        available: true,
-        poolRemainingPct: sp.remainingPct,
-        poolConsumedPct: sp.consumedPct,
-        resetAt: sp.resetAt,
-        resetInMs: sp.resetInMs,
-        cycleStartMs: sp.cycleStartMs,
-        memberPoolPct,
-        quotaUsedPct,
-        status,
-        usedUsd: roundUsd(poolOwnUsd),
-      };
+  for (const m of members) {
+    const quota = Math.max(0.1, quotasMap.get(m.id)?.quotaPct ?? 100 / members.length);
+    const evaluatePool = (poolKey, key) => {
+      const w = windows[key];
+      if (!w) return { available: false, poolKey };
+      const { info, usage } = w;
+      const consumed = roundPct(100 - info.remainingPct);
+      const basis = info.tokens > 0 ? 'tokens' : 'steps';
+      const pending = consumed > 0 && (waitingForDevices || info.status === 'pending');
+      const weight = info[basis] > 0 ? (usage.get(m.id)?.[basis] || 0) / info[basis] : 0;
+      const memberPoolPct = pending ? null : roundPct(consumed * weight);
+      const quotaUsedPct = pending ? null : roundPct(memberPoolPct / quota * 100);
+      const status = pending ? 'pending' : quotaUsedPct >= 100 ? 'over' : quotaUsedPct >= (Number(settings.warnPct) || 80) ? 'warn' : 'ok';
+      return { available: true, poolKey, poolRemainingPct: info.remainingPct, poolConsumedPct: consumed,
+        cycleStartMs: info.cycleStartMs, resetAt: info.resetAt, resetInMs: info.resetAt ? Math.max(0, info.resetAt - now) : null,
+        memberPoolPct, quotaUsedPct, status, basis };
     };
-
-    const gRes = evalForPool(specs.gemini);
-    const tpRes = evalForPool(specs.thirdParty);
-    const availList = [gRes, tpRes].filter((x) => x.available);
-    availList.sort(
-      (a, b) =>
-        b.quotaUsedPct - a.quotaUsedPct ||
-        b.memberPoolPct - a.memberPoolPct ||
-        b.poolConsumedPct - a.poolConsumedPct,
-    );
-    const limiting = availList[0] || gRes;
-
-    byMemberId.set(m.id, {
-      gemini: gRes,
-      thirdParty: tpRes,
-      limitingPool: limiting.poolKey,
-      poolUsedPct: limiting.memberPoolPct,
-      quotaUsedPct: limiting.quotaUsedPct,
-      quotaStatus: limiting.status,
-      resetAt: limiting.resetAt,
-      resetInMs: limiting.resetInMs,
-    });
+    const gemini = evaluatePool('gemini', 'gemini-weekly');
+    const thirdParty = evaluatePool('thirdParty', '3p-weekly');
+    const ranked = [gemini, thirdParty].filter((p) => p.available).sort((a, b) => b.quotaUsedPct - a.quotaUsedPct);
+    // If a fully covered pool crosses a threshold it can be reported, even when
+    // a different pool has no matching model usage. Missing device data takes precedence.
+    const limiting = ranked.find((p) => p.status === 'over' || p.status === 'warn') || ranked.find((p) => p.status === 'pending') || ranked[0];
+    const pending = !limiting || limiting.status === 'pending' || waitingForDevices;
+    byMemberId.set(m.id, { gemini, thirdParty, limitingPool: limiting?.poolKey ?? null,
+      poolUsedPct: pending ? null : limiting.memberPoolPct, quotaUsedPct: pending ? null : limiting.quotaUsedPct,
+      quotaStatus: pending ? 'pending' : limiting.status, resetAt: limiting?.resetAt ?? null, resetInMs: limiting?.resetInMs ?? null });
   }
-
-  const poolSummary = (sp) => ({
-    available: sp.available,
-    remainingPct: sp.remainingPct,
-    consumedPct: sp.consumedPct,
-    resetAt: sp.resetAt,
-    resetInMs: sp.resetInMs,
-    cycleStartMs: sp.cycleStartMs,
-  });
-
-  const availSpecs = [specs.gemini, specs.thirdParty].filter((sp) => sp.available);
-  availSpecs.sort((a, b) => b.consumedPct - a.consumedPct || (a.resetAt || Infinity) - (b.resetAt || Infinity));
-  const primarySpec = availSpecs[0] || null;
-  const maxPoolConsumedPct = availSpecs.length > 0 ? Math.max(...availSpecs.map((sp) => sp.consumedPct)) : 0;
-
-  return {
-    active: true,
-    pools: {
-      gemini: poolSummary(specs.gemini),
-      thirdParty: poolSummary(specs.thirdParty),
-    },
-    primaryResetAt: primarySpec?.resetAt || null,
-    primaryResetInMs: primarySpec?.resetInMs || null,
-    maxPoolConsumedPct: roundPct(maxPoolConsumedPct),
-    byMemberId,
-  };
+  return { active, quotaWindows, pools: { gemini: poolSummary(windows['gemini-weekly']?.info), thirdParty: poolSummary(windows['3p-weekly']?.info) },
+    primaryResetAt: primary?.resetAt ?? null, primaryResetInMs: primary?.resetAt ? Math.max(0, primary.resetAt - now) : null,
+    maxPoolConsumedPct: primary ? roundPct(100 - primary.remainingPct) : null, byMemberId };
 }
 
 /**
@@ -1771,7 +1678,7 @@ export async function buildBoardPayload(
   let knownDeviceRows = [];
   try {
     knownDeviceRows = await db.all(
-      'SELECT member_id, device_id, platform, client_kind, client_version, last_ip, last_country, last_city, last_seen_at, first_seen_at FROM member_devices ORDER BY last_seen_at DESC',
+      deviceCoverageSql,
     );
   } catch {
     knownDeviceRows = [];
@@ -1781,7 +1688,7 @@ export async function buildBoardPayload(
     const entry = knownDevicesByMember.get(kd.member_id) || { ids: new Set(), latest: null, list: [] };
     if (kd.device_id) entry.ids.add(kd.device_id);
     if (!entry.latest) entry.latest = kd;
-    if (entry.list.length < 4) entry.list.push(kd);
+    entry.list.push(kd);
     knownDevicesByMember.set(kd.member_id, entry);
   }
 
@@ -1793,18 +1700,20 @@ export async function buildBoardPayload(
   const monthlyPlanCurrency = ['USD', 'CNY', 'EUR', 'JPY'].includes(String(settings.monthlyPlanCurrency || 'USD').toUpperCase())
     ? String(settings.monthlyPlanCurrency || 'USD').toUpperCase()
     : 'USD';
-  const poolTotalCredits = Math.max(0, Number(settings.poolTotalCredits) || 0);
+  const { masterSubscriptionQuota, memberQuotasById } = await loadAllSubscriptionQuotas(db, now, membersRaw);
+  const poolTotalCredits = masterSubscriptionQuota.configured ? 0 : Math.max(0, Number(settings.poolTotalCredits) || 0);
   const creditsPerUsd = Math.max(1, Number(settings.creditsPerUsd) || 100);
   const activeMemberCount = (membersRaw || []).length;
   const maskPublicEmail = Boolean(settings.maskPublicEmail);
   const maskPublicIp = Boolean(settings.maskPublicIp);
-  const { masterSubscriptionQuota, memberQuotasById } = await loadAllSubscriptionQuotas(db, now, membersRaw);
   const subAlloc =
     poolTotalCredits === 0
       ? computeSubscriptionQuotaAllocation({
           masterSubscriptionQuota,
           buckets,
           membersRaw,
+          devices: knownDeviceRows,
+          changes: masterSubscriptionQuota.configured ? await db.all('SELECT * FROM quota_pool_changes') : [],
           quotasMap,
           settings,
           now,
@@ -1866,6 +1775,7 @@ export async function buildBoardPayload(
       platform: kd.platform || '',
       lastSeenAt: Number(kd.last_seen_at) || null,
       firstSeenAt: Number(kd.first_seen_at) || null,
+      usageThroughAt: Number(kd.through_at) || null,
     }));
 
     return {
@@ -2076,6 +1986,7 @@ export async function buildBoardPayload(
       poolUsedPct,
       measuredPoolUsedPct,
       subscriptionPools: subAlloc.active ? subAlloc.pools : null,
+      quotaWindows: subAlloc.quotaWindows || [],
       quotaResetAt: subAlloc.active ? subAlloc.primaryResetAt : null,
       quotaResetInMs: subAlloc.active ? subAlloc.primaryResetInMs : null,
       totalUsd,
@@ -2205,9 +2116,9 @@ export async function buildMemberDetailPayload(
   );
   const quotasMap = resolveFamilyQuotas(activeMembers);
   const qAlloc = quotasMap.get(member.id) || { quotaPct: roundPct(100 / Math.max(1, activeMembers.length)), isAutoQuota: true };
-  const poolTotalCredits = Math.max(0, Number(settings.poolTotalCredits) || 0);
-  const creditsPerUsd = Math.max(1, Number(settings.creditsPerUsd) || 100);
   const { masterSubscriptionQuota } = await loadAllSubscriptionQuotas(db, now, activeMembers);
+  const poolTotalCredits = masterSubscriptionQuota.configured ? 0 : Math.max(0, Number(settings.poolTotalCredits) || 0);
+  const creditsPerUsd = Math.max(1, Number(settings.creditsPerUsd) || 100);
 
   const win = getPeriodWindow(period, {
     now,
@@ -2238,7 +2149,7 @@ export async function buildMemberDetailPayload(
   const earliestGroupWin = Math.min(todayWin.startMs, weeklyWin.startMs, cycleWin.startMs, win.startMs, now - 8 * DAY_MS);
   const latestGroupWin = Math.max(win.endMs, now + HOUR_MS);
   const groupRows = await db.all(
-    'SELECT member_id, bucket_hour_ms, model, input_tokens, output_tokens, cache_read_tokens, est_usd FROM usage_buckets WHERE bucket_hour_ms >= ? AND bucket_hour_ms <= ?',
+    'SELECT member_id, device_id, bucket_hour_ms, model, input_tokens, output_tokens, cache_read_tokens, steps, est_usd FROM usage_buckets WHERE bucket_hour_ms >= ? AND bucket_hour_ms <= ?',
     [earliestGroupWin, latestGroupWin],
   );
   let groupTodayUsd = 0;
@@ -2400,17 +2311,9 @@ export async function buildMemberDetailPayload(
     }))
     .sort((a, b) => b.usd - a.usd);
 
-  let knownDevices = [];
-  try {
-    knownDevices = await db.all(
-      'SELECT device_id, platform, client_kind, client_version, last_ip, last_country, last_city, last_seen_at FROM member_devices WHERE member_id = ? ORDER BY last_seen_at DESC',
-      [member.id],
-    );
-  } catch {
-    knownDevices = [];
-  }
+  const allDevices = await db.all(deviceCoverageSql);
   const knownDeviceMap = new Map();
-  for (const kd of knownDevices || []) {
+  for (const kd of allDevices.filter((d) => d.member_id === member.id)) {
     knownDeviceMap.set(kd.device_id, kd);
     if (!deviceMap.has(kd.device_id)) {
       deviceMap.set(kd.device_id, {
@@ -2433,6 +2336,7 @@ export async function buildMemberDetailPayload(
         ...d,
         deviceId: tag,
         deviceTag: tag,
+        usageThroughAt: Number(meta?.through_at) || null,
         platform: meta?.platform || '',
         clientKind: meta?.client_kind || '',
         clientVersion: meta?.client_version || '',
@@ -2461,6 +2365,8 @@ export async function buildMemberDetailPayload(
           masterSubscriptionQuota,
           buckets: groupRows,
           membersRaw: activeMembers,
+          devices: allDevices,
+          changes: masterSubscriptionQuota.configured ? await db.all('SELECT * FROM quota_pool_changes') : [],
           quotasMap,
           settings,
           now,
@@ -2593,7 +2499,7 @@ export function buildBoardCsv(board) {
         board.period,
         Number(m.sharePct || 0).toFixed(1),
         Number(m.quotaPct || 0).toFixed(1),
-        Number(m.quotaUsedPct || 0).toFixed(1),
+        m.quotaStatus === 'pending' ? '' : Number(m.quotaUsedPct || 0).toFixed(1),
         m.quotaStatus || 'ok',
         Number(m.usedUsd || 0).toFixed(4),
         Number(m.capUsd || 0).toFixed(2),
@@ -2613,4 +2519,187 @@ export function buildBoardCsv(board) {
     );
   }
   return '\uFEFF' + lines.join('\r\n') + '\r\n';
+}
+
+export async function buildAdminAuditDiagnostics(
+  db,
+  { members = [], settings = {}, masterSubscriptionQuota = null, integrityEvents = [], now = Date.now() } = {},
+) {
+  const activeMembers = (members || []).filter((m) => m && m.active);
+  const offlineThresholdMs = Math.max(1, Number(settings.offlineAlertHours) || 48) * HOUR_MS;
+  const recentActiveMs = 24 * HOUR_MS;
+
+  const gResetAt = masterSubscriptionQuota?.gemini?.weeklyResetAt ? Number(masterSubscriptionQuota.gemini.weeklyResetAt) : null;
+  const tpResetAt = masterSubscriptionQuota?.thirdParty?.weeklyResetAt ? Number(masterSubscriptionQuota.thirdParty.weeklyResetAt) : null;
+  const gCycleStart = gResetAt && gResetAt > now ? gResetAt - 7 * DAY_MS : now - 7 * DAY_MS;
+  const tpCycleStart = tpResetAt && tpResetAt > now ? tpResetAt - 7 * DAY_MS : now - 7 * DAY_MS;
+  const earliestStart = Math.min(gCycleStart, tpCycleStart, now - 7 * DAY_MS);
+
+  let rows = [];
+  try {
+    rows = await db.all(
+      'SELECT member_id, device_id, bucket_hour_ms, model, input_tokens, output_tokens, cache_read_tokens, steps, est_usd FROM usage_buckets WHERE bucket_hour_ms >= ? AND bucket_hour_ms <= ?',
+      [earliestStart, now + HOUR_MS],
+    );
+  } catch {
+    rows = [];
+  }
+
+  const memberStats = new Map();
+  for (const m of activeMembers) {
+    memberStats.set(m.id, { geminiUsd: 0, thirdPartyUsd: 0, totalUsd: 0, steps: 0, tokens: 0 });
+  }
+  let cycleGeminiUsd = 0;
+  let cycleThirdPartyUsd = 0;
+  for (const r of rows || []) {
+    const ms = memberStats.get(r.member_id);
+    if (!ms) continue;
+    const usd = computeBucketUsdServer(r, settings);
+    const tok = (Number(r.input_tokens) || 0) + (Number(r.output_tokens) || 0) + (Number(r.cache_read_tokens) || 0);
+    const steps = Number(r.steps) || 0;
+    const pool = classifyQuotaPoolForModel(r.model);
+    if (pool === 'thirdParty') {
+      if (r.bucket_hour_ms >= tpCycleStart) {
+        ms.thirdPartyUsd += usd;
+        cycleThirdPartyUsd += usd;
+      }
+    } else if (pool === 'gemini' && r.bucket_hour_ms >= gCycleStart) {
+      ms.geminiUsd += usd;
+      cycleGeminiUsd += usd;
+    }
+    if (r.bucket_hour_ms >= now - 7 * DAY_MS) {
+      ms.totalUsd += usd;
+      ms.steps += steps;
+      ms.tokens += tok;
+    }
+  }
+
+  const pools = [];
+  const evalPoolCoverage = (key, labelZh, labelEn, fam, reportedUsd) => {
+    if (!fam || fam.weeklyPct === null || fam.weeklyPct === undefined) return;
+    const remainingPct = roundPct(Number(fam.weeklyPct));
+    const consumedPct = roundPct(Math.max(0, 100 - remainingPct));
+    const expectedFloorUsd = consumedPct >= 15 ? roundUsd(Math.max(1.0, consumedPct * 0.06)) : 0;
+    const gapWarning = Boolean(consumedPct >= 20 && reportedUsd < expectedFloorUsd);
+    pools.push({
+      key,
+      labelZh,
+      labelEn,
+      remainingPct,
+      consumedPct,
+      resetAt: fam.weeklyResetAt || null,
+      reportedUsd: roundUsd(reportedUsd),
+      expectedFloorUsd,
+      gapWarning,
+    });
+  };
+  if (masterSubscriptionQuota?.configured) {
+    evalPoolCoverage('gemini', 'Gemini 周池', 'Gemini Weekly', masterSubscriptionQuota.gemini, cycleGeminiUsd);
+    evalPoolCoverage('thirdParty', 'Claude 周池', 'Claude Weekly', masterSubscriptionQuota.thirdParty, cycleThirdPartyUsd);
+  }
+  const changes = masterSubscriptionQuota?.configured ? await db.all('SELECT * FROM quota_pool_changes') : [];
+  const diagnosticsWindows = assessQuotaWindows({ quota: masterSubscriptionQuota, changes,
+    members: activeMembers, devices: activeMembers.flatMap((m) => (m.devices || []).map((d) => ({ member_id: m.id, device_id: d.deviceId, through_at: d.usageThroughAt }))),
+    buckets: rows, classify: (model) => classifyQuotaPoolForModel(normalizeModelName(model)), now });
+  const attributionPending = Object.values(diagnosticsWindows).some((w) => w.info.status === 'pending');
+  const hasAnyPoolDrop = pools.some((p) => p.consumedPct >= 10);
+  const hasGapWarning = pools.some((p) => p.gapWarning);
+
+  const flags7dByMember = new Map();
+  const flagCutoff = now - 7 * DAY_MS;
+  for (const ev of integrityEvents || []) {
+    if (!ev || !ev.member_id || Number(ev.detected_at || 0) < flagCutoff) continue;
+    flags7dByMember.set(ev.member_id, (flags7dByMember.get(ev.member_id) || 0) + 1);
+  }
+
+  const memberAudit = activeMembers.map((m) => {
+    const st = memberStats.get(m.id) || { geminiUsd: 0, thirdPartyUsd: 0, totalUsd: 0, steps: 0, tokens: 0 };
+    const lastSeen = Number(m.last_seen_at) || 0;
+    const neverSynced = !lastSeen;
+    const offlineMs = lastSeen ? Math.max(0, now - lastSeen) : null;
+    const isOffline = neverSynced || offlineMs > offlineThresholdMs;
+    const isRecentlyOnline = Boolean(lastSeen && offlineMs <= recentActiveMs);
+    const isMismatch = Boolean(m.expected_email_hash && m.last_account_status === 'mismatch');
+    const flags7d = flags7dByMember.get(m.id) || 0;
+    const cycleUsd = roundUsd(st.geminiUsd + st.thirdPartyUsd);
+
+    let status = 'ok';
+    let riskScore = flags7d * 30;
+    let statusLabelZh = '正常上报';
+    let statusLabelEn = 'Healthy';
+    let reasonZh = cycleUsd > 0 ? `本轮已上报 $${cycleUsd.toFixed(2)}（${st.steps} 轮）` : '同步正常，本轮暂未产生用量';
+    let reasonEn = cycleUsd > 0 ? `Reported $${cycleUsd.toFixed(2)} (${st.steps} steps)` : 'Synced, no usage yet';
+
+    if (flags7d > 0) {
+      status = 'alert';
+      riskScore += 50;
+      statusLabelZh = `近 7 天 ${flags7d} 条风险`;
+      statusLabelEn = `${flags7d} alert(s) 7d`;
+    }
+    if (attributionPending) {
+      if (!flags7d) {
+        status = 'pending';
+        statusLabelZh = '家庭额度待核对';
+        statusLabelEn = 'Family attribution pending';
+        reasonZh = '用量和设备进度可在成员详情查看。';
+        reasonEn = 'See member details for reported usage and device coverage.';
+      }
+    } else if (isMismatch) {
+      status = flags7d > 0 ? 'alert' : 'mismatch';
+      riskScore += hasGapWarning ? 45 : 20;
+      statusLabelZh = '切号暂停 (mismatch)';
+      statusLabelEn = 'Account mismatch';
+      reasonZh = '客户端当前声称处于非家庭号，用量已暂停上报；若共享池同时掉额，请核实对方实际登录账号';
+      reasonEn = 'Sync paused on non-family account; verify active account if shared pool is draining';
+    } else if (neverSynced) {
+      status = flags7d > 0 ? 'alert' : 'offline';
+      riskScore += hasAnyPoolDrop ? 35 : 15;
+      statusLabelZh = '从未同步';
+      statusLabelEn = 'Never synced';
+      reasonZh = '已分配席位但尚未接入同步端，若在用家庭组额度将无法归因';
+      reasonEn = 'Invited seat has never synced; usage from this member will be unattributed';
+    } else if (isOffline) {
+      status = flags7d > 0 ? 'alert' : 'offline';
+      riskScore += hasAnyPoolDrop ? 30 : 10;
+      const hrs = Math.max(1, Math.floor(offlineMs / HOUR_MS));
+      statusLabelZh = `离线 ${hrs}h`;
+      statusLabelEn = `Offline ${hrs}h`;
+      reasonZh = `已超过 ${hrs} 小时未上报，可能关闭了 hook 或换到未装同步端的设备`;
+      reasonEn = `No sync for ${hrs}h; hook may be disabled or using an unenrolled device`;
+    } else if (isRecentlyOnline && cycleUsd < 0.01 && hasGapWarning) {
+      status = flags7d > 0 ? 'alert' : 'ghost';
+      riskScore += 40;
+      statusLabelZh = '在线但 0 上报';
+      statusLabelEn = 'Online · $0 reported';
+      reasonZh = '近期有心跳在线，但本轮周池缺口期间上报 $0，需重点核查';
+      reasonEn = 'Active heartbeats online but $0 reported while shared pool has an unattributed gap';
+    }
+
+    return {
+      id: m.id,
+      name: m.name,
+      role: m.role === 'manager' ? 'manager' : 'member',
+      status,
+      statusLabelZh,
+      statusLabelEn,
+      reasonZh,
+      reasonEn,
+      riskScore,
+      cycleUsd,
+      cycleSteps: st.steps,
+      lastSeenAt: lastSeen || null,
+      clientVersion: m.last_client_version || '',
+      deviceCount: Array.isArray(m.devices) ? m.devices.length : 0,
+      integrityFlags7d: flags7d,
+    };
+  });
+
+  memberAudit.sort((a, b) => b.riskScore - a.riskScore || a.cycleUsd - b.cycleUsd || a.name.localeCompare(b.name));
+
+  return {
+    hasGapWarning,
+    suspectCount: memberAudit.filter((m) => m.riskScore > 0).length,
+    pools,
+    members: memberAudit,
+  };
 }

@@ -50,7 +50,9 @@ import {
   writeActiveAccountCache,
   writeMasterConfig,
 } from '../../core/src/index.mjs';
-import { clientConfigDir as configBaseDir, joinFamilyBoard, pushClientSync, readJsonSafe, writeJsonAtomic } from '../src/client-state.mjs';
+import { cancelPendingSync, drainPendingSync, wakePendingSync, withClientSyncLock } from '../src/pending-sync.mjs';
+import { formatPendingWindow } from '../../core/src/quota-display.mjs';
+import { assertCurrentClient, clientConfigDir as configBaseDir, joinFamilyBoard, pushClientSync, readJsonSafe, writeJsonAtomic } from '../src/client-state.mjs';
 import { startNodeServer } from '../../server-node/src/server.mjs';
 import {
   handlePreInvocation,
@@ -81,7 +83,7 @@ import {
   promptText,
 } from '../src/prompt.mjs';
 
-const CLI_VERSION = '0.6.42';
+const CLI_VERSION = '0.6.43';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 const PACKAGE_ROOT = resolve(dirname(THIS_CLI_PATH), '..', '..', '..');
 
@@ -345,7 +347,11 @@ async function runMasterQuotaSync({
   return res;
 }
 
-async function runSyncOnce({
+function runSyncOnce(options) {
+  return withClientSyncLock(options.home || homedir(), () => uploadUsage(options));
+}
+
+async function uploadUsage({
   cfg,
   dryRun = false,
   fullSync = false,
@@ -354,8 +360,14 @@ async function runSyncOnce({
   home = homedir(),
   noProbe = false,
   forceQuota = false,
+  assertCurrent,
 } = {}) {
-  if (quiet && !dryRun) {
+  const checkSession = () => {
+    if (!dryRun && cfg?.token) assertCurrentClient(cfg, home);
+    assertCurrent?.();
+  };
+  checkSession();
+  if (quiet && !dryRun && !assertCurrent) {
     const slot = claimAutoSyncSlot({
       home,
       alreadyClaimed: process.env.AGY_FAMILY_SYNC_CLAIMED === '1',
@@ -421,6 +433,8 @@ async function runSyncOnce({
     throw new Error('Local SQLite reader unavailable. Please use Node.js >= 22.13.');
   }
 
+  checkSession();
+  if (scan.readFailed) throw new Error('Conversation scan incomplete. Usage will be retried.');
   writePrivateJson(scanCachePath(home), scan.nextCache);
 
   if (dryRun) {
@@ -439,10 +453,11 @@ async function runSyncOnce({
     writePrivateJson(accountLedgerPath(home), nextAccountLedger);
   }
   writePrivateJson(lastPayloadPath(home), payload);
-  const res = await pushClientSync({ cfg, payload, nextSyncedHashes, home });
+  const res = await pushClientSync({ cfg, payload, nextSyncedHashes, home, assertCurrent: checkSession });
+  checkSession();
   writePrivateJson(lastResultPath(home), res);
   rememberServerSyncInterval({ home, intervalSeconds: res?.syncIntervalSeconds });
-  noteAutoSyncCompleted({ home });
+  if (res.usageSyncComplete) noteAutoSyncCompleted({ home });
   syncLocalPricingCache({ home, force: false }).catch(() => {});
 
   if (res?.member) {
@@ -482,9 +497,9 @@ async function runSyncOnce({
       return res;
     }
     const acctNote = m.accountStatus === 'verified' ? ' [✓ family account]' : '';
-    const quotaSummary =
+    const quotaSummary = m.quotaStatus === 'pending' ? 'Personal share pending reconciliation' :
       m.quotaMode === 'subscription'
-        ? `Weekly limit ${m.quotaUsedPct ?? 0}% (pool ${m.poolUsedPct ?? 0}% / quota ${m.quotaPct ?? 100}% · today ref $${Number(m.dailyUsedUsd || 0).toFixed(2)})`
+        ? `Estimated weekly limit used ${m.quotaUsedPct ?? 0}% (pool ${m.poolUsedPct ?? 0}% / quota ${m.quotaPct ?? 100}% · today ref $${Number(m.dailyUsedUsd || 0).toFixed(2)})`
         : `Today share ${m.sharePct ?? 0}% (quota ${m.quotaPct ?? 100}% · ref $${Number(m.dailyUsedUsd || 0).toFixed(2)})`;
     console.log(
       `✓ Synced ${res.acceptedBuckets}/${stats.totalBuckets} buckets (${payload.syncMode}) as "${m.name || cfg.memberName || 'member'}"${acctNote} · ${quotaSummary}`,
@@ -725,6 +740,29 @@ async function main() {
   const args = process.argv.slice(2);
   const cmd = args[0] || 'help';
 
+  if (cmd === 'drain-pending') {
+    await drainPendingSync({
+      worker: args[1],
+      getConfig: () => inspectAntigravityIntegration().hookEnabled && readJsonSafe(clientConfigPath()),
+      sync: async (cfg, assertCurrent) => {
+        assertCurrent();
+        if (readMasterConfig() && readHostConfig()?.adminKey) {
+          await runMasterQuotaSync({ quiet: true }).catch(() => {});
+        }
+        return runSyncOnce({ cfg, quiet: true, assertCurrent });
+      },
+    });
+    return;
+  }
+  // The OS may have stopped the detached worker (for example during reboot).
+  // The first hook or CLI invocation can resume its saved work, even without a new Stop.
+  if (!['join', 'leave', 'uninstall', 'hook'].includes(cmd) && !(cmd === 'hook-run' && args[1] === 'stop')) {
+    try {
+      if (existsSync(join(configBaseDir(), 'pending-sync.db')) && inspectAntigravityIntegration().hookEnabled) {
+        wakePendingSync({ home: homedir(), cfg: readJsonSafe(clientConfigPath()), cliPath: THIS_CLI_PATH });
+      }
+    } catch { /* Recovery must not interrupt the foreground command. */ }
+  }
   if (cmd === 'hook-run') {
     await runHookCommand(args[1] || '');
     return;
@@ -1248,10 +1286,13 @@ async function main() {
     );
     const mqLine = formatMasterQuotaLine(board.masterSubscriptionQuota);
     if (mqLine) console.log(`  ${sanitizeCliText(mqLine, 200)}`);
+    for (const w of s.quotaWindows || []) {
+      if (w.status === 'pending') console.log(`  Family quota pending · ${formatPendingWindow(w, 'en')}`);
+    }
     for (const m of board.members || []) {
       const role = m.role === 'manager' ? ' [Master]' : '';
       const qStatus = m.quotaStatus || 'ok';
-      const flag = qStatus === 'over' ? ' [OVER SHARE]' : qStatus === 'warn' ? ' [ABOVE SHARE]' : '';
+      const flag = qStatus === 'pending' ? ' [PERSONAL SHARE PENDING]' : qStatus === 'over' ? ' [OVER SHARE]' : qStatus === 'warn' ? ' [ABOVE SHARE]' : '';
       const acctFlag =
         m.accountStatus === 'mismatch'
           ? ' [non-family paused]'
@@ -1261,13 +1302,17 @@ async function main() {
       const shareStr = `${Number(m.sharePct || 0).toFixed(1)}%`.padStart(6);
       const quotaStr = `quota ${Number(m.quotaPct ?? 100).toFixed(1)}%`.padEnd(13);
       console.log(
-        `  ${(sanitizeCliText(m.name, 40) + role).padEnd(18)} ${shareStr} (${quotaStr} · ref $${Number(m.usedUsd || 0).toFixed(2)})  ${m.online ? 'online' : 'offline'}${acctFlag}${flag}`,
+        `  ${(sanitizeCliText(m.name, 40) + role).padEnd(18)} ${shareStr} of reported usage (${Number(m.usedTokens || 0)} tokens · ${Number(m.steps || 0)} steps · ${quotaStr} · ref $${Number(m.usedUsd || 0).toFixed(2)})  ${m.online ? 'online' : 'offline'}${acctFlag}${flag}`,
       );
+      for (const dev of m.recentDevices || []) {
+        console.log(`    ${sanitizeCliText(dev.tag, 12)} · usage synced through ${dev.usageThroughAt ? new Date(dev.usageThroughAt).toLocaleString() : 'unknown'}`);
+      }
     }
     return;
   }
 
   if (cmd === 'leave') {
+    cancelPendingSync();
     const cfgDir = configBaseDir();
     for (const f of [
       'client.json',
@@ -1299,6 +1344,8 @@ async function main() {
       'scan-cache.json',
       'active-account.json',
       'auto-sync.json',
+      'pending-sync.db',
+      'upload-lock.db',
       'sync-schedule.json',
       'cloud-quota-backoff.json',
       'quota-probe.json',

@@ -2,7 +2,7 @@
 // Supports both Node.js built-in `node:sqlite` and a pluggable WASM reader (e.g. `sql.js`)
 // so the VS Code / Antigravity Desktop Extension runs identically across macOS, Windows, and Linux.
 
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseStepUsageMetadata } from './protobuf.mjs';
@@ -12,7 +12,7 @@ import { readSqliteFileWithWal } from './wal.mjs';
 // Antigravity transitions older completed turns from status=3 -> status=5 during automatic context
 // compaction while keeping their exact billed usage metadata intact; excluding status=5 both drops
 // historical usage and causes false bucket-rollback / odometer-shrink alarms.
-export const SCAN_CACHE_VERSION = 2;
+export const SCAN_CACHE_VERSION = 3;
 const STEP_USAGE_SQL =
   'SELECT metadata FROM steps WHERE step_type = 15 AND status IN (3, 5, 6, 7) AND metadata IS NOT NULL';
 
@@ -88,6 +88,7 @@ export async function scanLocalUsage({
   if (!activeReader) {
     return {
       supported: false,
+      complete: false,
       reader: null,
       entries: [],
       scannedDbs: 0,
@@ -97,7 +98,7 @@ export async function scanLocalUsage({
   }
 
   const targetRoots = (roots || defaultConversationRoots(home)).filter(
-    (r) => (sourceFilter === 'all' || r.source === sourceFilter) && existsSync(r.dir),
+    (r) => sourceFilter === 'all' || r.source === sourceFilter,
   );
 
   const prevCache = fileCache && typeof fileCache === 'object' ? fileCache : {};
@@ -106,12 +107,16 @@ export async function scanLocalUsage({
   let scannedDbs = 0;
   let cachedDbs = 0;
   let totalDbFiles = 0;
+  let readableRoots = 0;
+  let complete = true;
 
   for (const { source, dir } of targetRoots) {
     let filenames = [];
     try {
       filenames = readdirSync(dir).filter((f) => f.endsWith('.db'));
-    } catch {
+      readableRoots++;
+    } catch (err) {
+      if (err.code !== 'ENOENT') complete = false;
       continue;
     }
     totalDbFiles += filenames.length;
@@ -122,6 +127,7 @@ export async function scanLocalUsage({
       try {
         stat = statSync(fullPath);
       } catch {
+        complete = false;
         continue;
       }
 
@@ -129,13 +135,11 @@ export async function scanLocalUsage({
       let walSize = 0;
       const walPath = `${fullPath}-wal`;
       try {
-        if (existsSync(walPath)) {
-          const wStat = statSync(walPath);
-          walMtimeMs = wStat.mtimeMs;
-          walSize = wStat.size;
-        }
-      } catch {
-        // Ignore transient WAL stat errors.
+        const wStat = statSync(walPath);
+        walMtimeMs = wStat.mtimeMs;
+        walSize = wStat.size;
+      } catch (err) {
+        if (err.code !== 'ENOENT') complete = false;
       }
 
       const cached = prevCache[fullPath];
@@ -161,10 +165,11 @@ export async function scanLocalUsage({
         scannedDbs += 1;
         readOk = true;
         for (const blob of blobs) {
-          const parsed = parseStepUsageMetadata(blob, { source });
+          const parsed = parseStepUsageMetadata(blob, { source, onUnreadable: () => { readOk = false; complete = false; } });
           if (parsed) dbEntries.push(parsed);
         }
       } catch {
+        complete = false;
         // Skip locked, partial, or non-conversation DB files safely; keep prior cached entries if any.
         if (cached && Array.isArray(cached.entries)) {
           nextCache[fullPath] = cached;
@@ -194,6 +199,8 @@ export async function scanLocalUsage({
 
   return {
     supported: true,
+    readFailed: !complete,
+    complete: complete && readableRoots > 0 && sourceFilter === 'all',
     reader: activeReader.name,
     entries,
     scannedDbs,

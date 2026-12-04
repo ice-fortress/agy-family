@@ -23,11 +23,12 @@ import {
   readMasterConfig,
   rememberServerSyncInterval,
   requestWebLoginTicket,
-  claimAutoSyncSlot,
   writeActiveAccountCache,
 } from '../../core/src/index.mjs';
 import { readHostsRegistry, resolveHostEntry, savedBoardCredentials } from './host.mjs';
-import { clientConfigDir, joinFamilyBoard, pushClientSync, readJsonSafe, writeJsonAtomic } from './client-state.mjs';
+import { formatPendingWindow } from '../../core/src/quota-display.mjs';
+import { cancelPendingSync, wakePendingSync, withClientSyncLock } from './pending-sync.mjs';
+import { assertCurrentClient, clientConfigDir, joinFamilyBoard, pushClientSync, readJsonSafe, writeJsonAtomic } from './client-state.mjs';
 
 export { clientConfigDir };
 
@@ -163,6 +164,7 @@ export function uninstallAntigravityIntegration({ home = homedir() } = {}) {
   const hooksFile = agyHooksPath(home);
   const skillDir = agySkillDir(home);
 
+  cancelPendingSync(home);
   let removedHook = false;
   const { exists, data, error } = readHooksFile(hooksFile);
   if (exists && !error && data && Object.prototype.hasOwnProperty.call(data, FAMILY_HOOK_NAME)) {
@@ -386,8 +388,9 @@ function formatStatusMarkdown(board, cfg) {
     '',
     ...(masterLine ? [masterLine, ''] : []),
     summaryLine,
+    ...(s.quotaWindows || []).filter((w) => w.status === 'pending').map((w) => `家庭额度待核对 · ${formatPendingWindow(w)}`),
     '',
-    '| 家庭成员 | 状态 | 分配份额与进度 | 使用占比 | 参考金额 |',
+    '| 家庭成员 | 状态 | 分配份额与进度 | 已上报用量占比 | Tokens / 步数 |',
     '| :--- | :--- | :--- | ---: | ---: |',
   ];
 
@@ -408,10 +411,15 @@ function formatStatusMarkdown(board, cfg) {
           : '';
     const statusStr =
       (qStatus === 'over' ? '🔴 超份额' : qStatus === 'warn' ? '🟡 偏高' : m.online ? '🟢 在线' : '⚪ 离线') + acctBadge;
-    const progress = `\`${makeBar(Math.min(100, qUsed))}\` 份额 ${qPct}%`;
-    lines.push(`| ${nameStr} | ${statusStr} | ${progress} | **${numSafe(m.sharePct)}%** | ${fmtUsd(m.usedUsd)} |`);
+    const progress = qStatus === 'pending' ? `待核对（分配 ${qPct}%）` : `\`${makeBar(Math.min(100, qUsed))}\` 份额 ${qPct}%`;
+    lines.push(`| ${nameStr} | ${statusStr} | ${progress} | **${numSafe(m.sharePct)}%** | ${numSafe(m.usedTokens)} / ${numSafe(m.steps)} |`);
   }
 
+  for (const m of board.members || []) {
+    for (const dev of m.recentDevices || []) {
+      lines.push(`\n${sanitizeMdInline(m.name, 40)} ${sanitizeMdInline(dev.tag, 12)} · 用量同步至 ${dev.usageThroughAt ? new Date(dev.usageThroughAt).toLocaleString() : '未知'}`);
+    }
+  }
   const link = boardLinkFromConfig(cfg);
   if (link) {
     lines.push('', `🔗 看板地址：${link}`);
@@ -451,13 +459,22 @@ export async function handlePreInvocation(
   if (!cmd) {
     const cfg = readJsonSafe(cfgPath);
     const lastRes = readJsonSafe(lastResPath);
-    const member = lastRes?.member;
+    let member = lastRes?.member;
     const isQuotaOver = member?.quotaStatus === 'over';
     const isLegacyCapOver = !member?.quotaStatus && member?.capStatus === 'over';
     if (!cfg?.url || !member || (!isQuotaOver && !isLegacyCapOver)) return {};
     const prevRem = readJsonSafe(reminderPath);
     if (prevRem && now - Number(prevRem.sentAt || 0) < OVER_CAP_REMINDER_COOLDOWN_MS) {
       return {};
+    }
+    if (member.quotaMode === 'subscription') {
+      // Another device can put the family back into reconciliation since our last sync.
+      try {
+        const fresh = await fetchBoardSummary({ ...cfg, period: 'today', fetchFn, timeoutMs: 1500 });
+        const current = fresh.members?.find((m) => m.id === member.id);
+        if (fresh.summary?.quotaMode !== 'subscription' || current?.quotaStatus !== 'over') return {};
+        member = { ...member, ...current };
+      } catch { return {}; }
     }
     writeJsonAtomic(reminderPath, { sentAt: now }, 0o600);
     const link = boardLinkFromConfig(cfg);
@@ -586,6 +603,7 @@ export async function handlePreInvocation(
   }
 
   if (cmd.kind === 'leave') {
+    cancelPendingSync(home);
     if (existsSync(cfgPath)) rmSync(cfgPath, { force: true });
     if (existsSync(lastResPath)) rmSync(lastResPath, { force: true });
     rmSync(join(clientConfigDir(home), 'account-ledger.json'), { force: true });
@@ -682,9 +700,9 @@ export async function handlePreInvocation(
         );
       }
       const acctSuffix = m.accountStatus === 'verified' ? ' · `✓ 家庭组号`' : '';
-      const quotaDetail =
+      const quotaDetail = m.quotaStatus === 'pending' ? '个人份额待核对' :
         m.quotaMode === 'subscription'
-          ? `本轮周限额已用 \`${numSafe(m.quotaUsedPct)}%\`（占总池 \`${numSafe(m.poolUsedPct)}%\` / 分配份额 \`${numSafe(m.quotaPct ?? 100)}%\` · 今日参考 \`${fmtUsd(m.dailyUsedUsd)}\`）`
+          ? `本轮周限额估算已用 \`${numSafe(m.quotaUsedPct)}%\`（占总池 \`${numSafe(m.poolUsedPct)}%\` / 分配份额 \`${numSafe(m.quotaPct ?? 100)}%\` · 今日参考 \`${fmtUsd(m.dailyUsedUsd)}\`）`
           : `今日占比 \`${numSafe(m.sharePct)}%\`（分配份额 \`${numSafe(m.quotaPct ?? 100)}%\` · 参考 \`${fmtUsd(m.dailyUsedUsd)}\`）`;
       return buildZeroTokenMarkdownResponse(
         `✅ 同步完成（${cmd.fullSync ? '全量' : '增量'} \`${numSafe(res?.acceptedBuckets)}\` 桶）· **${sanitizeMdInline(m.name || cfg.memberName || '本人', 40)}**${acctSuffix} ${quotaDetail}`,
@@ -710,7 +728,11 @@ export async function handlePreInvocation(
   }
 }
 
-export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(), fetchFn = globalThis.fetch, lookbackDays = 31 } = {}) {
+export function runHeadlessSync(options) {
+  return withClientSyncLock(options.home || homedir(), () => uploadHeadless(options));
+}
+
+async function uploadHeadless({ cfg, fullSync = false, home = homedir(), fetchFn = globalThis.fetch, lookbackDays = 31 } = {}) {
   const dir = clientConfigDir(home);
   const cfgPath = join(dir, 'client.json');
   const scanCachePath = join(dir, 'scan-cache.json');
@@ -727,7 +749,7 @@ export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(),
   const { payload, scan, nextSyncedHashes, nextAccountLedger } = await buildSyncPayload({
     deviceId,
     clientKind: 'cli',
-    clientVersion: '0.6.42',
+    clientVersion: '0.6.43',
     home,
     fileCache: cache,
     syncedHashes: prevHashes,
@@ -740,16 +762,19 @@ export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(),
   if (!scan.supported) {
     throw new Error('Local SQLite reader unavailable (requires Node.js >= 22.13).');
   }
+  assertCurrentClient(cfg, home);
+  if (scan.readFailed) throw new Error('对话数据库未完整读取，等待重试。');
   writeJsonAtomic(scanCachePath, scan.nextCache, 0o600);
   if (nextAccountLedger) {
     writeJsonAtomic(accountLedgerPath, nextAccountLedger, 0o600);
   }
   writeJsonAtomic(lastPayloadPath, payload, 0o600);
 
-  const res = await pushClientSync({ cfg, payload, nextSyncedHashes, home, fetchFn });
+  const res = await pushClientSync({ cfg, payload, nextSyncedHashes, home, fetchFn, assertCurrent: () => assertCurrentClient(cfg, home) });
+  assertCurrentClient(cfg, home);
   writeJsonAtomic(lastResPath, res, 0o600);
   rememberServerSyncInterval({ home, intervalSeconds: res?.syncIntervalSeconds });
-  noteAutoSyncCompleted({ home });
+  if (res.usageSyncComplete) noteAutoSyncCompleted({ home });
 
   if (res?.member) {
     const existing = readJsonSafe(cfgPath) || cfg;
@@ -783,20 +808,14 @@ export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(),
   return res;
 }
 
-export function handleStop({ home = homedir(), executable = process.execPath, cliPath, now = Date.now(), spawnFn = spawn } = {}) {
+export function handleStop({ home = homedir(), executable = process.execPath, cliPath, spawnFn = spawn } = {}) {
   try {
     const cfg = readJsonSafe(join(clientConfigDir(home), 'client.json'));
     if (!cfg?.url || !cfg?.token || !cliPath) return {};
 
-    const slot = claimAutoSyncSlot({ home, now });
-    if (!slot.claimed) return {};
-
-    const child = spawnFn(executable, [cliPath, 'sync', '--quiet'], {
-      detached: true,
-      stdio: 'ignore',
-      env: { ...process.env, AGY_FAMILY_SYNC_CLAIMED: '1' },
-    });
-    child?.unref?.();
+    if (inspectAntigravityIntegration({ home }).hookEnabled) {
+      wakePendingSync({ home, cfg, cliPath, executable, spawnFn, enqueue: true });
+    }
   } catch {
     // Always fail open so Stop hooks never disrupt the user's conversation.
   }

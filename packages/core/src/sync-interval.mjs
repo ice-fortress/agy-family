@@ -77,6 +77,10 @@ export function rememberServerSyncInterval({
   return sec;
 }
 
+function lastActivity(data) {
+  return Math.max(Number(data.lastAttemptAt) || 0, Number(data.lastCompletedAt) || 0, Number(data.lastAutoSyncAt) || 0);
+}
+
 export function claimAutoSyncSlot({
   home = homedir(),
   now = Date.now(),
@@ -84,24 +88,24 @@ export function claimAutoSyncSlot({
 } = {}) {
   const intervalSeconds = resolveSyncIntervalSeconds({ home });
   const prev = readSchedule(home);
-  const last = Number(prev.lastAutoSyncAt) || 0;
+  const last = lastActivity(prev);
   const intervalMs = intervalSeconds * 1000;
   if (!alreadyClaimed && last > 0 && now - last < intervalMs) {
     return { claimed: false, intervalSeconds, lastAutoSyncAt: last };
   }
-  writeSchedule(home, { ...prev, lastAutoSyncAt: now });
+  writeSchedule(home, { ...prev, lastAttemptAt: now });
   return { claimed: true, intervalSeconds, lastAutoSyncAt: now };
 }
 
 export function noteAutoSyncCompleted({ home = homedir(), now = Date.now() } = {}) {
   const prev = readSchedule(home);
-  writeSchedule(home, { ...prev, lastAutoSyncAt: now });
+  writeSchedule(home, { ...prev, lastCompletedAt: now });
   return resolveSyncIntervalSeconds({ home });
 }
 
 export function msUntilNextAutoSync({ home = homedir(), now = Date.now() } = {}) {
   const intervalMs = resolveSyncIntervalSeconds({ home }) * 1000;
-  const last = Number(readSchedule(home).lastAutoSyncAt) || 0;
+  const last = lastActivity(readSchedule(home));
   if (!last) return intervalMs;
   return Math.max(0, intervalMs - (now - last));
 }

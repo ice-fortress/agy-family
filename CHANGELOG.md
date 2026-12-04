@@ -2,6 +2,16 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.43] - 2026-12-03
+
+### Added & Improved
+- **Enhanced anti-tamper detection & suspect attribution (`packages/server-core/src/index.mjs`, `packages/server-core/src/stats.mjs`, `packages/server-core/src/ui.mjs`)**:
+  - Upgraded shared-pool unattributed drop detection to reconcile **per model pool** (Gemini vs. Claude) and catch gradual cycle-level drains even when other members report activity, listing offline, `mismatch`, and Ghost Online (`在线但0上报`) suspects and pinpointing high-confidence suspects directly via `ghost.online` events.
+  - Added collaborative quota outlier rejection (`quota.outlier`) to ignore physically impossible low-remaining quota snapshots conflicting with fresh master/peer observations and flag the offending member.
+  - Added client payload anomaly (`payload.anomaly` for zero-token billed steps / implausibly shrunken tokens-per-step) and same-device client version downgrade (`version.downgrade`) detection.
+  - Added a live **实时对账与责任人排查** (`auditDiagnostics`) card inside Admin Console -> 防篡改审计 showing per-pool coverage and per-member sync health sorted by risk score.
+- **Per-device sync coverage & offline final-turn recovery (`packages/server-core/src/usage-coverage.mjs`, `packages/cli/src/pending-sync.mjs`, `packages/core/src/quota-display.mjs`, `packages/worker/migrations/0011_usage_coverage.sql`)**: Tracked per-device `usageThroughAt` coverage and provider pool change timestamps so quota drop attribution and alerts wait for pending member devices to sync, while coalescing `Stop` hook turns so offline final turns are recovered and counted exactly once.
+
 ## [0.6.42] - 2026-12-03
 
 ### Improved

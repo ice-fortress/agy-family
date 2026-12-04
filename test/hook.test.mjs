@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { drainPendingSync, wakePendingSync } from '../packages/cli/src/pending-sync.mjs';
 import { getOrCreateSharedDeviceId, rememberServerSyncInterval, buildStatusLineTapCommand } from '../packages/core/src/index.mjs';
 import {
   agyHooksPath,
@@ -192,47 +193,41 @@ test('handlePreInvocation renders /family inline with 0 tokens and injects throt
   }
 });
 
-test('handleStop throttles the detached background sync to the board interval (default 180s)', () => {
+test('Stop coalesces turns, preserves a newer revision during upload and honours hook off', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'agf-stop-'));
-  try {
-    const cfgDir = join(home, '.config', 'agy-family');
-    mkdirSync(cfgDir, { recursive: true });
-    writeFileSync(
-      join(cfgDir, 'client.json'),
-      JSON.stringify({ url: 'https://fam.example.com', token: 'agf_test' }),
-      'utf8',
-    );
-    writeFileSync(
-      join(cfgDir, 'sync-schedule.json'),
-      JSON.stringify({ intervalSeconds: 45, intervalSource: 'local' }),
-      'utf8',
-    );
-
-    const spawned = [];
-    const fakeSpawn = (exe, args, opts) => {
-      spawned.push({ exe, args, opts });
-      return { unref() {} };
-    };
-
-    handleStop({ home, executable: '/bin/node', cliPath: '/bin/cli.mjs', now: 100_000, spawnFn: fakeSpawn });
-    handleStop({ home, executable: '/bin/node', cliPath: '/bin/cli.mjs', now: 110_000, spawnFn: fakeSpawn });
-    handleStop({ home, executable: '/bin/node', cliPath: '/bin/cli.mjs', now: 160_000, spawnFn: fakeSpawn });
-    handleStop({ home, executable: '/bin/node', cliPath: '/bin/cli.mjs', now: 280_000, spawnFn: fakeSpawn });
-
-    assert.equal(spawned.length, 2);
-    assert.deepEqual(spawned[0].args, ['/bin/cli.mjs', 'sync', '--quiet']);
-    assert.equal(spawned[0].opts.detached, true);
-    assert.equal(spawned[0].opts.env.AGY_FAMILY_SYNC_CLAIMED, '1');
-
-    rememberServerSyncInterval({ home, intervalSeconds: 60, now: 300_000 });
-    handleStop({ home, executable: '/bin/node', cliPath: '/bin/cli.mjs', now: 300_000, spawnFn: fakeSpawn });
-    handleStop({ home, executable: '/bin/node', cliPath: '/bin/cli.mjs', now: 340_000, spawnFn: fakeSpawn });
-    handleStop({ home, executable: '/bin/node', cliPath: '/bin/cli.mjs', now: 360_000, spawnFn: fakeSpawn });
-    handleStop({ home, executable: '/bin/node', cliPath: '/bin/cli.mjs', now: 400_000, spawnFn: fakeSpawn });
-    assert.equal(spawned.length, 4);
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-  }
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const cfg = { url: 'https://board.test', token: 'fixture' };
+  const dir = join(home, '.config', 'agy-family');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'client.json'), JSON.stringify(cfg));
+  const workers = [];
+  const options = { home, cliPath: '/bin/cli.mjs', spawnFn(_exe, args, opts) {
+    assert.equal(opts.detached, true);
+    assert.equal(args[1], 'drain-pending');
+    workers.push(args[2]);
+    return { pid: process.pid, unref() {} };
+  } };
+  installAntigravityIntegration(options);
+  let clock = 100_000;
+  rememberServerSyncInterval({ home, intervalSeconds: 60, now: clock });
+  handleStop(options);
+  handleStop(options);
+  const uploads = [];
+  await drainPendingSync({ home, worker: workers[0], getConfig: () => cfg, now: () => clock,
+    wait: async (ms) => { clock += ms; }, sync: async () => {
+      uploads.push(clock);
+      if (uploads.length === 1) handleStop(options);
+      return { usageSyncComplete: true };
+    } });
+  assert.deepEqual(uploads, [100_000, 160_000]);
+  assert.equal(workers.length, 1);
+  wakePendingSync({ ...options, cfg });
+  assert.equal(workers.length, 1, 'no background process remains necessary after acknowledgement');
+  handleStop(options);
+  uninstallAntigravityIntegration({ home });
+  await drainPendingSync({ home, worker: workers[1], getConfig: () => cfg, sync: () => assert.fail('cancelled upload') });
+  handleStop(options);
+  assert.equal(workers.length, 2);
 });
 
 test('security audit v0.6.40: Windows hook/statusLine commands pin absolute Node path and pre-invocation isolates remote strings from LLM systemMessage', async () => {

@@ -1893,6 +1893,8 @@ test('subscription quota mode: pinned + auto-inherit 100% split, per-pool weekly
     method: 'POST',
     headers: { Authorization: `Bearer ${alice.token}` },
     body: {
+      usageThroughAt: clock, syncedAt: clock, lookbackDays: 31,
+      odometer: { dbFiles: 1, allTimeSteps: 20, allTimeTokens: 15_000_000 },
       deviceId: 'dev_alice',
       buckets: [
         {
@@ -1922,6 +1924,8 @@ test('subscription quota mode: pinned + auto-inherit 100% split, per-pool weekly
     method: 'POST',
     headers: { Authorization: `Bearer ${bob.token}` },
     body: {
+      usageThroughAt: clock, syncedAt: clock, lookbackDays: 31,
+      odometer: { dbFiles: 1, allTimeSteps: 20, allTimeTokens: 15_000_000 },
       deviceId: 'dev_bob',
       buckets: [
         {
@@ -1941,6 +1945,8 @@ test('subscription quota mode: pinned + auto-inherit 100% split, per-pool weekly
     method: 'POST',
     headers: { Authorization: `Bearer ${carol.token}` },
     body: {
+      usageThroughAt: clock, syncedAt: clock, lookbackDays: 31,
+      odometer: { dbFiles: 1, allTimeSteps: 20, allTimeTokens: 15_000_000 },
       deviceId: 'dev_carol',
       buckets: [
         {
@@ -2349,7 +2355,7 @@ test('quota sync hardening: stale/partial upsert guard, fresh equal-% confirmati
   );
   // Both ghost-drop alert AND Gemini 5h rate-limit alert (0%) should have fired!
   assert.ok(
-    webhooks.some((w) => w.body.content.text.includes('未归因订阅额度消耗')),
+    webhooks.some((w) => w.body.content.text.includes('家庭额度待核对')),
     'expected unattributed quota drop webhook',
   );
   assert.ok(
@@ -2429,6 +2435,16 @@ test('quota sync hardening: stale/partial upsert guard, fresh equal-% confirmati
       },
     },
   });
+  assert.ok(webhooks.some((w) => w.body.content.text.includes('家庭额度待核对')));
+  assert.ok(!webhooks.some((w) => /配额比例(超出|预警)/.test(w.body.content.text)));
+  webhooks.length = 0;
+  // Legacy heartbeats above carry no complete scan. The last device to catch up triggers re-evaluation for everyone.
+  for (const [who, hash, deviceId] of [[mgr, mgrHash, 'mgr_dev'], [alice, aliceHash, 'alice_dev'], [bob, bobHash, 'bob_dev']]) {
+    await req('/api/sync', { method: 'POST', headers: { Authorization: `Bearer ${who.token}` }, body: {
+      deviceId, account: { emailHash: hash }, syncedAt: now, usageThroughAt: now, lookbackDays: 31,
+      odometer: { dbFiles: 10, allTimeSteps: 100, allTimeTokens: 2_000_000 }, buckets: [],
+    } });
+  }
   assert.ok(
     webhooks.some((w) => w.body.content.text.includes('Alice') && w.body.content.text.includes('配额比例超出')),
     'master quota update should immediately alert idle member Alice whose weekly share is exceeded',
@@ -2934,4 +2950,211 @@ test('security audit v0.6.40: server-node rejects // protocol-relative URLs and 
   } finally {
     await srv.close();
   }
+});
+
+test('anti-tamper attribution v0.6.43: pool-specific & gradual cycle gaps, ghost-online pinpointing, quota outlier rejection, payload anomaly, version downgrade, and live auditDiagnostics', async () => {
+  const { hashEmailSha256 } = await import('../packages/core/src/index.mjs');
+  const db = createSqliteAdapter(':memory:');
+  let now = Date.UTC(2026, 11, 3, 12, 0, 0);
+  const resetWkIso = new Date(now + 6 * 86_400_000).toISOString();
+  const app = createApp({
+    db,
+    adminKey: 'audit-attr-key',
+    publicBaseUrl: 'https://audit.example.com',
+    nowFn: () => now,
+  });
+  const adminHeaders = { 'X-Admin-Key': 'audit-attr-key' };
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://audit.example.com${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+
+  const alice = await (
+    await req('/api/admin/members', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: { name: 'Alice', role: 'manager', email: 'alice@gmail.com' },
+    })
+  ).json();
+  const bob = await (
+    await req('/api/admin/members', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: { name: 'Bob', role: 'member', email: 'bob@gmail.com' },
+    })
+  ).json();
+  const aliceHash = hashEmailSha256('alice@gmail.com');
+  const bobHash = hashEmailSha256('bob@gmail.com');
+
+  // 1. Initial baseline: Alice reports normal Gemini usage ($3+) & 100% Claude / 85% Gemini weekly quota; Bob is online with v0.6.43
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${alice.token}` },
+    body: {
+      deviceId: 'dev_alice',
+      client: { kind: 'cli', version: '0.6.43', platform: 'macOS' },
+      account: { emailHash: aliceHash, source: 'cli-token' },
+      buckets: [
+        { hourMs: now, source: 'cli', model: 'Gemini 4 Neon', inputTokens: 1_500_000, outputTokens: 150_000, cacheReadTokens: 0, steps: 12 },
+      ],
+      subscriptionQuota: {
+        emailHash: aliceHash,
+        planTier: 'Google AI Pro',
+        observedAt: now,
+        buckets: {
+          'gemini-weekly': { remainingFraction: 0.85, resetTime: resetWkIso },
+          '3p-weekly': { remainingFraction: 1.0, resetTime: resetWkIso },
+        },
+      },
+    },
+  });
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob.token}` },
+    body: {
+      deviceId: 'dev_bob',
+      client: { kind: 'cli', version: '0.6.43', platform: 'Windows' },
+      account: { emailHash: bobHash, source: 'cli-token' },
+      buckets: [],
+    },
+  });
+
+  // 2. Collaborative quota outlier spoofing: Bob claims gemini-weekly dropped to 10% 2 minutes after Alice verified 85%
+  //    -> reconciler MUST reject Bob's spoofed 10% (keeping 85%) AND log a high-severity `quota.outlier` naming Bob!
+  now += 2 * 60_000;
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob.token}` },
+    body: {
+      deviceId: 'dev_bob',
+      client: { kind: 'cli', version: '0.6.43', platform: 'Windows' },
+      account: { emailHash: bobHash, source: 'cli-token' },
+      buckets: [],
+      subscriptionQuota: {
+        emailHash: bobHash,
+        planTier: 'Google AI Pro',
+        observedAt: now,
+        buckets: {
+          'gemini-weekly': { remainingFraction: 0.1, resetTime: resetWkIso },
+        },
+      },
+    },
+  });
+  const boardAfterSpoof = await (await req('/api/board?period=today')).json();
+  assert.equal(boardAfterSpoof.masterSubscriptionQuota.gemini.weeklyPct, 85, 'Spoofed low member quota must be rejected');
+  const ovSpoof = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  const outlierEv = ovSpoof.integrityEvents.find((e) => e.kind === 'quota.outlier' && e.member_id === bob.member.id);
+  assert.ok(outlierEv, 'Must log quota.outlier naming Bob');
+  assert.equal(outlierEv.severity, 'high');
+
+  // 3. Gradual drain ("温水煮青蛙") on Claude weekly pool (4% per step × 6 = 24% consumed) while Alice reports ONLY Gemini usage
+  //    and Bob stays online sending empty heartbeats -> cycle-level quota.unattributed MUST fire AND auditDiagnostics flags gap!
+  for (let i = 1; i <= 6; i++) {
+    now += 15 * 60_000;
+    await req('/api/sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${alice.token}` },
+      body: {
+        deviceId: 'dev_alice',
+        client: { kind: 'cli', version: '0.6.43', platform: 'macOS' },
+        account: { emailHash: aliceHash, source: 'cli-token' },
+        buckets: [
+          { hourMs: now, source: 'cli', model: 'Gemini 4 Neon', inputTokens: 200_000 * i, outputTokens: 20_000 * i, cacheReadTokens: 0, steps: 2 * i },
+        ],
+        subscriptionQuota: {
+          emailHash: aliceHash,
+          planTier: 'Google AI Pro',
+          observedAt: now,
+          buckets: {
+            'gemini-weekly': { remainingFraction: 0.85, resetTime: resetWkIso },
+            '3p-weekly': { remainingFraction: (100 - i * 4) / 100, resetTime: resetWkIso },
+          },
+        },
+      },
+    });
+  }
+  const ovGradual = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  const unattrEv = ovGradual.integrityEvents.find((e) => e.kind === 'quota.unattributed');
+  assert.ok(unattrEv, 'Cycle-level gradual drain on Claude pool must fire even when Gemini has activity');
+  assert.equal(unattrEv.member_id, '__family__');
+  assert.match(unattrEv.summary, /家庭待核对/);
+  assert.equal(ovGradual.auditDiagnostics.hasGapWarning, true);
+  assert.equal(ovGradual.auditDiagnostics.pools.find((p) => p.key === 'thirdParty').gapWarning, true);
+  assert.equal(ovGradual.auditDiagnostics.members[0].id, bob.member.id, 'Suspect Bob must be ranked #1 in auditDiagnostics');
+
+  // 4. Payload tamper anomaly (12 steps with only 120 total tokens -> 10 tok/step) & client version downgrade (0.6.43 -> 0.6.10)
+  now += 10 * 60_000;
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob.token}` },
+    body: {
+      deviceId: 'dev_bob',
+      client: { kind: 'cli', version: '0.6.10', platform: 'Windows' },
+      account: { emailHash: bobHash, source: 'cli-token' },
+      buckets: [
+        { hourMs: now, source: 'cli', model: 'Claude Opus 4.6', inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, steps: 12 },
+      ],
+    },
+  });
+  const ovTamper = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  assert.ok(
+    ovTamper.integrityEvents.some((e) => e.kind === 'payload.anomaly' && e.member_id === bob.member.id),
+    'Must log payload.anomaly for shrunken tokens-per-step',
+  );
+  assert.ok(
+    ovTamper.integrityEvents.some((e) => e.kind === 'version.downgrade' && e.member_id === bob.member.id),
+    'Must log version.downgrade when same device/client reverts semver',
+  );
+
+  // 5. Direct ghost.online pinpointing when Alice reports Claude usage & Bob is the sole remaining member (claiming mismatch)
+  now += 20 * 60_000;
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob.token}` },
+    body: {
+      deviceId: 'dev_bob',
+      client: { kind: 'cli', version: '0.6.43', platform: 'Windows' },
+      account: { status: 'mismatch', source: 'cli-token' },
+      buckets: [],
+    },
+  });
+  now += 5 * 60_000;
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${alice.token}` },
+    body: {
+      deviceId: 'dev_alice',
+      client: { kind: 'cli', version: '0.6.43', platform: 'macOS' },
+      account: { emailHash: aliceHash, source: 'cli-token' },
+      buckets: [
+        { hourMs: now, source: 'cli', model: 'Claude Sonnet 4.6', inputTokens: 20_000, outputTokens: 2_000, cacheReadTokens: 0, steps: 1 },
+      ],
+      subscriptionQuota: {
+        emailHash: aliceHash,
+        planTier: 'Google AI Pro',
+        observedAt: now,
+        buckets: {
+          '3p-weekly': { remainingFraction: 0.56, resetTime: resetWkIso }, // -20% acute drop!
+        },
+      },
+    },
+  });
+  const ovPin = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  assert.ok(
+    !ovPin.integrityEvents.some((e) => e.kind === 'ghost.online' && e.member_id === bob.member.id),
+    'A missing coverage report is not evidence of individual consumption',
+  );
+
+  // 6. Dashboard UI renders live diagnostics container & new event badges cleanly
+  const html = renderDashboardHtml({ boardTitle: 'Audit Board' });
+  assert.ok(html.includes('adminAuditDiag'));
+  assert.ok(html.includes("'quota.outlier'"));
+  assert.ok(html.includes("'payload.anomaly'"));
+  assert.ok(html.includes("'version.downgrade'"));
+
+  db.close();
 });

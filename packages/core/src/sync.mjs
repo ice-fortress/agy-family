@@ -87,7 +87,7 @@ export function diffSyncBuckets(buckets, syncedHashes = null, { fullSync = false
 export async function buildSyncPayload({
   deviceId,
   clientKind = 'cli',
-  clientVersion = '0.6.42',
+  clientVersion = '0.6.43',
   home,
   roots = null,
   sourceFilter = 'all',
@@ -193,7 +193,7 @@ export async function buildSyncPayload({
     deviceId: String(deviceId || deriveAnonymousDeviceId()).slice(0, 32),
     client: {
       kind: clientKind === 'extension' ? 'extension' : 'cli',
-      version: String(clientVersion || '0.6.42').slice(0, 24),
+      version: String(clientVersion || '0.6.43').slice(0, 24),
       ...(platformLabel ? { platform: platformLabel } : {}),
     },
     account: {
@@ -202,9 +202,11 @@ export async function buildSyncPayload({
       status: effectiveStatus,
     },
     syncedAt: now,
+    ...(scan.complete && !attr.hasMismatchSource && ['verified', 'unbound'].includes(effectiveStatus) && lookbackDays >= 7
+      ? { usageThroughAt: now } : {}),
     lookbackDays: Math.max(1, Number(lookbackDays) || DEFAULT_LOOKBACK_DAYS),
     odometer:
-      attr.pausedByMismatch && diff.buckets.length === 0
+      !scan.complete || (attr.pausedByMismatch && diff.buckets.length === 0)
         ? null
         : scan.odometer || { dbFiles: 0, allTimeSteps: 0, allTimeTokens: 0 },
     ...(subscriptionQuota ? { subscriptionQuota } : {}),
@@ -260,9 +262,9 @@ async function postSyncBatch(endpoint, token, payload, fetchFn, timeoutMs) {
   }
 }
 
-export async function pushSyncPayload({ url, token, payload, fetchFn = globalThis.fetch, timeoutMs = 15_000, onBatchAccepted } = {}) {
+export async function pushSyncPayload({ url, token, payload, fetchFn = globalThis.fetch, timeoutMs = 15_000, onBatchAccepted, assertCurrent } = {}) {
   const endpoint = `${normalizeBaseUrl(url)}/api/sync`;
-  const { buckets = [], odometer, subscriptionQuota, ...common } = payload;
+  const { buckets = [], odometer, subscriptionQuota, usageThroughAt, ...common } = payload;
   let acceptedBuckets = 0;
   let integrityBlocked = 0;
   let masterQuotaUpdated = false;
@@ -271,8 +273,11 @@ export async function pushSyncPayload({ url, token, payload, fetchFn = globalThi
   for (let offset = 0; ; offset += MAX_BUCKETS_PER_SYNC) {
     const batch = buckets.slice(offset, offset + MAX_BUCKETS_PER_SYNC);
     const last = offset + batch.length === buckets.length;
-    const body = { ...common, ...(last ? { odometer, subscriptionQuota } : {}), buckets: batch };
-    const { acceptedBucketIndexes, ...result } = await postSyncBatch(endpoint, token, body, fetchFn, timeoutMs);
+    assertCurrent?.();
+    // A failed or partially accepted earlier batch cannot be covered by the final one.
+    const covered = last && usageThroughAt && acceptedBuckets === offset && !integrityBlocked;
+    const body = { ...common, ...(last ? { odometer, subscriptionQuota } : {}), ...(covered ? { usageThroughAt } : {}), buckets: batch };
+    const { acceptedBucketIndexes, integrityBlockedBucketIndexes, ...result } = await postSyncBatch(endpoint, token, body, fetchFn, timeoutMs);
     acceptedBuckets += result.acceptedBuckets;
     integrityBlocked += result.integrityBlocked || 0;
     masterQuotaUpdated ||= Boolean(result.masterQuotaUpdated);
@@ -290,6 +295,11 @@ export async function pushSyncPayload({ url, token, payload, fetchFn = globalThi
         }
         confirmed = acceptedBucketIndexes.map((i) => batch[i]);
       }
+      if (usageThroughAt && result.integrityBlocked) {
+        const blocked = Array.isArray(integrityBlockedBucketIndexes) ? new Set(integrityBlockedBucketIndexes.map((i) => batch[i])) : null;
+        confirmed = blocked ? confirmed.filter((b) => !blocked.has(b)) : [];
+      }
+      assertCurrent?.();
       await onBatchAccepted(confirmed);
     }
     if (last || result.pausedByAccountMismatch) {

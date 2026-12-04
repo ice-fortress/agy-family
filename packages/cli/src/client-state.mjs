@@ -8,6 +8,8 @@ import {
   normalizeSha256Hex, pushSyncPayload, sameBoardUrl,
 } from '../../core/src/index.mjs';
 
+import { cancelPendingSync, pendingScope } from './pending-sync.mjs';
+
 export function clientConfigDir(home = homedir()) {
   return join(home, '.config', 'agy-family');
 }
@@ -77,9 +79,11 @@ export async function joinFamilyBoard(rawInvite, { home = homedir(), now = Date.
     viewKey: invite.viewKey || (sameMember ? prev.viewKey : '') || '',
     boardTitle: invite.boardTitle || (sameBoard ? prev.boardTitle : '') || '',
     joinedAt: now,
+    syncScope: sameMember && previousBinding === identity.expectedEmailHash ? pendingScope(prev) : randomBytes(16).toString('hex'),
   };
   if (!sameMember || previousBinding !== identity.expectedEmailHash) {
-    for (const file of ['account-ledger.json', 'synced-hashes.json', 'last-payload.json', 'last-result.json', 'last-reminder.json']) {
+    cancelPendingSync(home);
+    for (const file of ['sync-schedule.json', 'account-ledger.json', 'synced-hashes.json', 'last-payload.json', 'last-result.json', 'last-reminder.json']) {
       rmSync(join(dir, file), { force: true });
     }
   }
@@ -87,14 +91,21 @@ export async function joinFamilyBoard(rawInvite, { home = homedir(), now = Date.
   return next;
 }
 
-export async function pushClientSync({ cfg, payload, nextSyncedHashes, home, fetchFn }) {
+export function assertCurrentClient(cfg, home) {
+  const current = readJsonSafe(join(clientConfigDir(home), 'client.json'));
+  if (!current || current.url !== cfg.url || current.token !== cfg.token || current.joinedAt !== cfg.joinedAt) {
+    throw new Error('Family membership changed during sync.');
+  }
+}
+
+export async function pushClientSync({ cfg, payload, nextSyncedHashes, home, fetchFn, assertCurrent }) {
   const path = join(clientConfigDir(home), 'synced-hashes.json');
   const confirmed = { ...nextSyncedHashes };
   // Unchanged buckets were already acknowledged. Outgoing buckets remain pending
   // until the server confirms them, including during a forced full sync.
   for (const bucket of payload.buckets) delete confirmed[bucketKey(bucket)];
-  return pushSyncPayload({
-    url: cfg.url, token: cfg.token, payload, fetchFn,
+  const result = await pushSyncPayload({
+    url: cfg.url, token: cfg.token, payload, fetchFn, assertCurrent,
     onBatchAccepted(batch) {
       for (const bucket of batch) {
         const key = bucketKey(bucket);
@@ -103,4 +114,10 @@ export async function pushClientSync({ cfg, payload, nextSyncedHashes, home, fet
       writeJsonAtomic(path, confirmed, 0o600);
     },
   });
+  return {
+    ...result,
+    usageSyncComplete: Boolean(payload.usageThroughAt && !result.pausedByAccountMismatch && !result.integrityBlocked &&
+      result.acceptedBuckets === payload.buckets.length &&
+      (result.usageThroughAt === undefined || result.usageThroughAt !== null)),
+  };
 }

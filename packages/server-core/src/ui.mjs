@@ -931,7 +931,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     flex-wrap: wrap;
   }
   .topbar .btn { height: 30px; }
-  #themeBtn { width: 30px; padding: 0; }
+  #themeBtn, #githubNavBtn { width: 30px; padding: 0; text-decoration: none; }
   .btn-icon { width: 28px; height: 28px; padding: 0; }
 
   /* Cursor Buttons (8px radius, hairline-only, single Cursor Orange primary) */
@@ -2029,6 +2029,21 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     white-space: nowrap;
     margin-left: auto;
   }
+  .foot-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .foot-link {
+    color: var(--muted);
+    text-decoration: none;
+    transition: color 0.14s ease;
+  }
+  .foot-link:hover {
+    color: var(--ink);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
 
   /* Cursor Settings-Style 2-Pane Modal & Guide Modal */
   .overlay {
@@ -2697,7 +2712,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.40 · 点击查看更新方式">v0.6.40</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.41 · 点击查看更新方式">v0.6.41</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2773,6 +2788,11 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     </button>
     <button class="btn btn-ghost" id="langBtn">EN</button>
     <button class="btn btn-ghost" id="themeBtn" aria-label="Toggle theme"></button>
+    <a class="btn btn-ghost" id="githubNavBtn" href="https://github.com/xy-tuoren/agy-family" target="_blank" rel="noopener noreferrer" title="GitHub · xy-tuoren/agy-family" aria-label="GitHub repository">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+      </svg>
+    </a>
     <button class="btn btn-primary" id="adminBtn" data-i18n="admin">家庭组管理</button>
   </div>
 </header>
@@ -2893,7 +2913,11 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono" id="footerVersion">agy-family v0.6.40 · MIT</span>
+    <span class="foot-right mono">
+      <a class="foot-link" id="footerGithubLink" href="https://github.com/xy-tuoren/agy-family" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <span aria-hidden="true">·</span>
+      <span id="footerVersion">agy-family v0.6.41 · MIT</span>
+    </span>
   </footer>
 </main>
 
@@ -2927,7 +2951,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.40</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.41</div>
       </div>
     </aside>
 
@@ -3529,12 +3553,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.40');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.41');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.40';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.41';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3551,7 +3575,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.40').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.41').replace(/^v/i, '').trim();
   const upgradeCmd = 'npm i -g agy-family@latest && agy-family hook on && agy-family sync';
   if (lang === 'zh') {
     el.innerHTML =

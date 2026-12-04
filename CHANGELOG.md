@@ -2,6 +2,11 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.41] - 2026-12-03
+
+### Added
+- **Dashboard GitHub navigation (`packages/server-core/src/ui.mjs`)**: Added a GitHub repository icon link (`https://github.com/xy-tuoren/agy-family`) to the top navigation bar alongside the language/theme controls and a matching GitHub link in the dashboard footer.
+
 ## [0.6.40] - 2026-12-03
 
 ### Security Hardening

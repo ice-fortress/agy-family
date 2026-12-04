@@ -1821,6 +1821,8 @@ test('Board & member detail expose serverVersion and per-device clientKind/clien
 
   const html = await (await req('/')).text();
   assert.ok(html.includes('boardVersionBadge'));
+  assert.ok(html.includes('githubNavBtn'));
+  assert.ok(html.includes('https://github.com/xy-tuoren/agy-family'));
   assert.ok(html.includes('copyUpgradeCmdBtn'));
   assert.ok(html.includes('renderClientVersionTag'));
   assert.ok(html.includes('detail-kv-grid'));

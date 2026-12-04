@@ -58,11 +58,11 @@ Never print or expose secrets (\`AGY_FAMILY_ADMIN_KEY\`, \`host.json\`/\`hosts.j
 ### Common CLI Workflows (Node.js >= 22.13)
 - **Check / sync / audit**: \`agy-family status --period 7d\`, \`agy-family sync --refresh-quota\`, \`agy-family audit\`, \`agy-family ls\`, \`agy-family open\`
 - **Manager deploy or upgrade (Cloudflare Workers + D1)**:
-  \`npm i -g agy-family@latest && agy-family deploy --self --member "<Name>" --email "<gmail>"\`
+  \`agy-family deploy\` (interactive ↑/↓ wizard on first run) · \`agy-family update --server\`
 - **Bind master quota / invite member / link board**:
   \`agy-family master bind\` · \`agy-family invite "<Name>" --email "<gmail>" --quota 20\` · \`agy-family host link --url <url> --admin-key <key>\`
 - **Member join / upgrade / uninstall**:
-  \`npm i -g agy-family && agy-family join "agyfam://join?d=..."\` · \`npm i -g agy-family@latest && agy-family hook on\` · \`agy-family uninstall\`
+  \`npm i -g agy-family && agy-family join "agyfam://join?d=..."\` · \`agy-family update\` · \`agy-family uninstall\`
 - **Quick diagnostics**:
   - \`Invalid or revoked member token\`: ask manager for a fresh invite and re-run \`agy-family join "..."\`.
   - \`mismatch\` (\`非家庭组号 · 免计\`): active Google account differs from bound family email; non-family usage is safely excluded.
@@ -701,7 +701,7 @@ export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(),
   const { payload, scan, nextSyncedHashes, nextAccountLedger } = await buildSyncPayload({
     deviceId,
     clientKind: 'cli',
-    clientVersion: '0.6.38',
+    clientVersion: '0.6.39',
     home,
     fileCache: cache,
     syncedHashes: prevHashes,

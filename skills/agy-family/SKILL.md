@@ -15,22 +15,19 @@ description: Deploy, manage, join, inspect, and troubleshoot agy-family — the 
 
 ### 1. Family Manager: Deploy & Invite (Cloudflare Free Tier, No `git clone`)
 
-1. Install CLI and deploy a new board (auto-provisions D1, applies migrations, enables `cli-only` private mode, generates admin key, syncs `models.dev` pricing, and joins the manager with `--self`):
+1. Install CLI and run deploy — on first interactive run an `↑/↓` wizard lists detected local Antigravity emails (or lets you type another family manager email / skip joining) and completes Cloudflare Workers + D1 provisioning, manager join, live master quota binding, and passwordless browser launch automatically (for non-interactive/CI use, pass `--self --member "<OwnerName>" --email "<owner@gmail.com>"`):
    ```sh
    npm i -g agy-family
-   agy-family deploy --self --member "<OwnerName>" --email "<owner@gmail.com>"
+   agy-family deploy
    ```
-2. Bind the master account for live 5h / weekly shared quota sync (passive official `statusLine` tap; preserves existing status line):
-   ```sh
-   agy-family master bind
-   ```
-3. Generate a one-line join command for each family member (up to 6 total including manager; optional `--quota <pct>`):
+2. Generate a member invite (prints both an AI-chat paste prompt for non-technical members and a terminal one-liner; optional `--quota <pct>`):
    ```sh
    agy-family invite "<MemberName>" --email "<member@gmail.com>" --quota 20
    ```
-4. Open the web board passwordlessly (issues a 60s one-time ticket; manager machines auto-unlock Admin Console):
+3. Re-open the board passwordlessly or re-bind master account anytime (`↑/↓` picker supported):
    ```sh
    agy-family open
+   agy-family master bind
    ```
 
 For browser 1-click Cloudflare deploy, Docker, VPS `serve`, or multi-group hosting, see [REFERENCE.md](REFERENCE.md).
@@ -53,8 +50,8 @@ For browser 1-click Cloudflare deploy, Docker, VPS `serve`, or multi-group hosti
 
 ## Common Operations
 
-- **Upgrade client (member)**: `npm i -g agy-family@latest && agy-family hook on`
-- **Upgrade server + client (manager)**: `npm i -g agy-family@latest && agy-family deploy`
+- **Upgrade client (member)**: `agy-family update` (or for legacy clients `< v0.6.39`: `npm i -g agy-family@latest && agy-family hook on`)
+- **Upgrade client + cloud board (manager)**: `agy-family update --server` (or `npm i -g agy-family@latest && agy-family deploy`)
 - **Inspect exact uploaded JSON (privacy audit)**: `agy-family audit` (or `agy-family sync --dry-run`)
 - **Force full resync & quota refresh**: `agy-family sync --full --refresh-quota`
 - **List all hosted & joined groups**: `agy-family ls`
@@ -66,7 +63,7 @@ For browser 1-click Cloudflare deploy, Docker, VPS `serve`, or multi-group hosti
 | :--- | :--- | :--- |
 | `Invalid or revoked member token` | Manager rotated invite token | Ask manager for fresh invite and re-run `agy-family join "..."` |
 | `非家庭组号 · 免计` (`mismatch`) | Active Google account differs from bound family email | Expected isolation — usage on personal/work account is excluded; switch back to family email to resume |
-| Outdated client badge (`旧版`) | Older CLI missing latest sync/compaction fixes | Run `npm i -g agy-family@latest && agy-family hook on` |
+| Outdated client badge (`旧版`) | Older CLI missing latest sync/compaction fixes | Run `agy-family update` (or `npm i -g agy-family@latest && agy-family hook on`) |
 | Stale 5h/weekly quota | IDE-only user hasn't synced recently or 429 backoff | Run `agy-family sync --refresh-quota` |
 
 For detailed CLI flags, Docker/VPS setups, multi-group host commands, quota math, and deep diagnostics, see [REFERENCE.md](REFERENCE.md).

@@ -15,6 +15,7 @@ Detailed command reference, deployment alternatives, multi-group management, quo
 - `agy-family audit` — Print the exact last uploaded JSON payload (`~/.config/agy-family/last-payload.json`).
 - `agy-family pricing [sync]` — Inspect or refresh the 3-tier pricing table (`customPricing` > live `models.dev` / `litellm` cache > built-in rates).
 - `agy-family hook [on|off|status]` — Enable, disable, or inspect the `/family` skill and Antigravity hooks.
+- `agy-family update [--server]` — Upgrade `agy-family` globally via npm, refresh hooks & `/family` skill, and with `--server` also redeploy the active Cloudflare board.
 - `agy-family leave` — Disconnect this device and delete the local member token.
 - `agy-family uninstall` — Remove hooks, `/family` skill, and local credentials cleanly.
 

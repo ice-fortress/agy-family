@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -303,4 +303,95 @@ test('Compose requires a nonempty admin key and the example environment supplies
   const envExample = readFileSync(join(REPO_ROOT, '.env.example'), 'utf8');
   assert.match(compose, /^\s*AGY_FAMILY_ADMIN_KEY: "\$\{AGY_FAMILY_ADMIN_KEY:\?[^}]+\}"$/m);
   assert.match(envExample, /^AGY_FAMILY_ADMIN_KEY=$/m);
+});
+
+test('interactive CLI prompt discovers deduplicated local accounts and supports ↑/↓ arrow-key selection & fallback', async () => {
+  const { PassThrough } = await import('node:stream');
+  const {
+    discoverLocalAccountCandidates,
+    selectMenu,
+    pickAccountInteractive,
+  } = await import('../packages/cli/src/prompt.mjs');
+
+  const fakeHome = join(tmpdir(), `agf-prompt-test-${Date.now()}`);
+  const geminiDir = join(fakeHome, '.gemini');
+  const desktopDir = join(fakeHome, 'Library', 'Application Support', 'Antigravity');
+  const cfgDir = join(fakeHome, '.config', 'agy-family');
+  mkdirSync(geminiDir, { recursive: true });
+  mkdirSync(desktopDir, { recursive: true });
+  mkdirSync(cfgDir, { recursive: true });
+
+  try {
+    writeFileSync(join(geminiDir, 'jetski-standalone-oauth-token'), JSON.stringify({ id_token_email: 'active.cli@gmail.com' }));
+    writeFileSync(join(desktopDir, 'app_storage.json'), JSON.stringify({ 'agy.onboarding.lastLoginUsername': 'active.desk@gmail.com' }));
+    writeFileSync(join(cfgDir, 'master.json'), JSON.stringify({ emailAddress: 'family.master@gmail.com' }));
+
+    const list = await discoverLocalAccountCandidates({ home: fakeHome, platform: 'darwin', env: {} });
+    assert.equal(list.length, 3);
+    assert.deepEqual(
+      list.map((c) => c.email),
+      ['active.desk@gmail.com', 'active.cli@gmail.com', 'family.master@gmail.com'],
+    );
+    assert.match(list[0].sourceLabel, /Desktop/);
+    assert.match(list[1].sourceLabel, /CLI/);
+    assert.match(list[2].sourceLabel, /已绑定主号/);
+
+    // 1. Raw-TTY ↑/↓ arrow key test: move down twice then Enter -> selects item[2]
+    const rawIn = new PassThrough();
+    rawIn.isTTY = true;
+    let rawModeStates = [];
+    rawIn.setRawMode = (flag) => rawModeStates.push(flag);
+    const rawOut = new PassThrough();
+    rawOut.isTTY = true;
+    let outBuf = '';
+    rawOut.on('data', (chunk) => {
+      outBuf += chunk.toString('utf8');
+    });
+
+    const pRaw = selectMenu({
+      title: '选择账号',
+      items: [
+        { value: 'a', label: 'a@gmail.com' },
+        { value: 'b', label: 'b@gmail.com' },
+        { value: 'c', label: 'c@gmail.com' },
+      ],
+      stdin: rawIn,
+      stdout: rawOut,
+    });
+    // Send Down, Down, Enter
+    rawIn.write('\x1b[B');
+    rawIn.write('\x1b[B');
+    rawIn.write('\r');
+    const chosen = await pRaw;
+    assert.equal(chosen?.value, 'c');
+    assert.deepEqual(rawModeStates, [true, false]);
+    assert.match(outBuf, /c@gmail\.com/);
+
+    // 2. Non-TTY fallback: typing an email directly selects it immediately
+    const lineIn = new PassThrough();
+    const lineOut = new PassThrough();
+    const pDirect = pickAccountInteractive({
+      candidates: list,
+      stdin: lineIn,
+      stdout: lineOut,
+    });
+    lineIn.end('custom.owner@gmail.com\n');
+    const directRes = await pDirect;
+    assert.deepEqual(directRes, { mode: 'account', email: 'custom.owner@gmail.com' });
+
+    // 3. Non-TTY fallback: choosing the skip index returns { mode: 'skip' }
+    const skipIn = new PassThrough();
+    const skipOut = new PassThrough();
+    const pSkip = pickAccountInteractive({
+      candidates: list,
+      stdin: skipIn,
+      stdout: skipOut,
+    });
+    // 3 candidates + 1 manual + 1 skip = option 5
+    skipIn.end('5\n');
+    const skipRes = await pSkip;
+    assert.deepEqual(skipRes, { mode: 'skip' });
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
 });

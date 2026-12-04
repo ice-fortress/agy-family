@@ -2,6 +2,13 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.39] - 2026-12-03
+
+### Added & Improved
+- **Zero-dependency ↑/↓ interactive deploy & master bind wizard (`packages/cli/src/prompt.mjs`, `packages/cli/bin/agy-family.mjs`)**: First-time interactive `agy-family deploy` (and `agy-family master bind`) discovers deduplicated local Antigravity Desktop / CLI / bound-master emails and provides an `↑/↓` arrow-key menu to pick an existing email, enter another family manager email, or skip joining the local machine — completing Cloudflare Workers + D1 provisioning, manager join, master quota binding, and passwordless browser launch in one flow (while keeping upgrades and non-TTY/CI runs zero-prompt).
+- **One-command `agy-family update [--server]` & AI-friendly invite copy (`packages/cli/bin/agy-family.mjs`)**: Added `agy-family update` (upgrades global npm package + refreshes hooks/skill, with `--server` to also upgrade the cloud board) and added a ready-to-paste AI-chat onboarding prompt alongside the terminal command in `agy-family invite`.
+- **Streamlined Golden-Path READMEs & Agent Skill (`README.md`, `README.zh-CN.md`, `skills/agy-family/`)**: Focused the top of both READMEs on the single 30-second golden path for managers, members, and Agent Skill installation, folding secondary deployment options into `<details>` blocks.
+
 ## [0.6.38] - 2026-12-03
 
 ### Added & Improved

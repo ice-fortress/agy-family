@@ -9,7 +9,7 @@ process.emitWarning = function (warning, ...args) {
   return _origEmitWarning.call(this, warning, ...args);
 };
 
-import { execSync, spawn } from 'node:child_process';
+import { execSync, spawn, spawnSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -73,8 +73,13 @@ import {
   setActiveHost,
   upsertHostEntry,
 } from '../src/host.mjs';
+import {
+  discoverLocalAccountCandidates,
+  pickAccountInteractive,
+  promptText,
+} from '../src/prompt.mjs';
 
-const CLI_VERSION = '0.6.38';
+const CLI_VERSION = '0.6.39';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 const PACKAGE_ROOT = resolve(dirname(THIS_CLI_PATH), '..', '..', '..');
 
@@ -148,12 +153,13 @@ Join a Family Group (Member):
   agy-family audit                              Inspect the exact last transmitted JSON payload
   agy-family pricing [sync]                     View or sync 3-tier model pricing cache (models.dev / litellm)
   agy-family hook [on|off|status]               Manage Antigravity IDE + CLI /family command & Stop auto-sync hook
+  agy-family update [--server]                  Upgrade agy-family CLI to latest & refresh hooks/skill (--server also upgrades cloud board)
   agy-family leave                              Disconnect this device and delete local invite token
   agy-family uninstall                          Remove hook, /family skill, and local credentials
 
 Host Your Own Board (Family Manager — supports multiple family groups):
-  agy-family deploy [--name agy-family] [--title "..."] [--admin-key <key>] [--self] [--member <name>] [--email <gmail>]
-                                                One-command deploy/upgrade on Cloudflare Workers + D1 (free tier, no git clone)
+  agy-family deploy [--name agy-family] [--title "..."] [--admin-key <key>] [--self|--no-self] [--member <name>] [--email <gmail>] [--wizard]
+                                                Interactive first-time wizard or one-command upgrade on Cloudflare Workers + D1 (free tier)
   agy-family host [show|ls|use <group>|link|unlink [group]]
                                                 List, switch, link, or unlink hosted family group boards on this machine
   agy-family master [bind|sync|set|status|unlink] [--group <group>] [--email <gmail>] [--refresh]
@@ -558,6 +564,76 @@ async function performJoin({ rawInvite, noHook = false }) {
     console.log('Tip: Type "/family" inside Antigravity IDE or agy CLI anytime (0 tokens).');
   }
   return next;
+}
+
+async function bindMasterAccountLocally({
+  emailAddress = '',
+  emailHash = '',
+  maskedEmail = '',
+  boundSource = '',
+  boardMgr = null,
+  targetUrl = '',
+  targetKey = '',
+  probeLive = true,
+} = {}) {
+  const cleanAddr = String(emailAddress || '').trim().toLowerCase();
+  const resolvedHash = String(emailHash || (cleanAddr ? hashEmailSha256(cleanAddr) : '')).trim().toLowerCase();
+  const resolvedMask = String(maskedEmail || (cleanAddr ? maskEmailHint(cleanAddr) : '')).trim();
+
+  const saved = {
+    emailHash: resolvedHash,
+    ...(cleanAddr ? { emailAddress: cleanAddr } : {}),
+    maskedEmail: resolvedMask,
+    boundAt: Date.now(),
+  };
+  const cfgFile = writeMasterConfig(saved);
+  const tap = installStatusLineTap({
+    executable: process.execPath,
+    cliPath: THIS_CLI_PATH,
+  });
+
+  const displayAcct = cleanAddr || resolvedMask || '(will lock onto active agy account)';
+  const srcNote = boundSource === 'board-manager' ? ` (aligned with board manager "${boardMgr?.name || 'Master'}")` : '';
+  console.log(`✓ Bound Master Subscription Account: ${displayAcct}${srcNote}`);
+  console.log(`  Master Config : ${cfgFile} (zero Google tokens stored)`);
+  console.log(
+    `  Quota Capture : installed built-in statusLine tap (${tap.chained ? 'chained seamlessly with your existing statusLine' : 'standalone'})`,
+  );
+
+  if (boardMgr?.expected_email_hash && resolvedHash && boardMgr.expected_email_hash !== resolvedHash) {
+    console.warn(
+      `⚠ Warning: Board manager "${boardMgr.name}" is bound to ${boardMgr.email_address || boardMgr.email_hint}, which differs from ${displayAcct}. Server will reject mismatched quota updates until they match.`,
+    );
+  }
+
+  const localNow = readLocalActiveEmailHint();
+  if (localNow?.emailHash && resolvedHash && localNow.emailHash !== resolvedHash) {
+    console.log(
+      `ℹ Note: Local Antigravity is currently signed into ${localNow.email || localNow.maskedEmail} (not Master ${displayAcct}).`,
+    );
+    console.log(
+      `  ${localNow.email || localNow.maskedEmail} will NEVER overwrite Master quota; quota auto-syncs whenever ${displayAcct} or any verified family member is online.`,
+    );
+  }
+
+  if (!probeLive) return saved;
+  const existingQ = extractLocalSubscriptionQuota({ masterConfig: saved });
+  if (targetUrl && targetKey) {
+    if (existingQ) {
+      await runMasterQuotaSync({ quiet: false, urlOverride: targetUrl, adminKeyOverride: targetKey });
+    } else if (!localNow?.emailHash || !resolvedHash || localNow.emailHash === resolvedHash) {
+      console.log('ℹ Probing live master subscription quota via agy CLI (0 tokens)...');
+      const syncRes = await runMasterQuotaSync({ quiet: false, urlOverride: targetUrl, adminKeyOverride: targetKey, refresh: true });
+      if (!syncRes) {
+        console.log('ℹ Quota auto-refreshes whenever the bound master account is active (0 tokens), or refresh immediately with `agy-family sync --refresh-quota`.');
+      }
+    } else {
+      console.log('ℹ Quota auto-refreshes whenever the bound master account is signed in (or via any verified family member), or refresh with `agy-family sync --refresh-quota`.');
+    }
+  } else {
+    console.log('ℹ No hosted board linked yet — run "agy-family deploy" or "agy-family host link".');
+  }
+  return saved;
 }
 
 async function main() {
@@ -1128,6 +1204,43 @@ async function main() {
     return;
   }
 
+  if (cmd === 'update' || cmd === 'upgrade') {
+    const alsoDeploy = args.includes('--server') || args.includes('--deploy');
+    const isWin = process.platform === 'win32';
+    console.log(`Updating agy-family (current v${CLI_VERSION}) via npm...`);
+    const installRes = spawnSync('npm', ['install', '-g', 'agy-family@latest'], {
+      stdio: 'inherit',
+      shell: isWin,
+    });
+    if (installRes.status !== 0) {
+      console.error('✗ Failed to upgrade agy-family via npm. Try running manually:\n  npm i -g agy-family@latest && agy-family hook on');
+      process.exit(installRes.status || 1);
+    }
+    console.log('\nRefreshing Antigravity hooks & /family skill...');
+    const hookRes = spawnSync('agy-family', ['hook', 'on'], {
+      stdio: 'inherit',
+      shell: isWin,
+    });
+    if (hookRes.status !== 0) {
+      // Fallback to current process installation helper if PATH didn't refresh yet
+      installAntigravityIntegration({ executable: process.execPath, cliPath: THIS_CLI_PATH });
+    }
+    const hosted = resolveHostEntry('');
+    if (alsoDeploy) {
+      if (!hosted) {
+        console.log('\nℹ No hosted Cloudflare board found locally (skipping --server deploy).');
+      } else {
+        console.log('\nUpgrading hosted Cloudflare Workers board...');
+        const depRes = spawnSync('agy-family', ['deploy'], { stdio: 'inherit', shell: isWin });
+        if (depRes.status !== 0) process.exit(depRes.status || 1);
+      }
+    } else if (hosted) {
+      console.log('\nℹ Tip: To also upgrade your hosted cloud board, run "agy-family deploy" (or "agy-family update --server").');
+    }
+    console.log('✓ agy-family CLI & hooks are up to date.');
+    return;
+  }
+
   if (cmd === 'deploy' || cmd === 'up') {
     const workerName = readFlag(args, '--name');
     const databaseName = readFlag(args, '--db-name');
@@ -1136,17 +1249,87 @@ async function main() {
     const adminKey = readFlag(args, '--admin-key');
     const rotateKey = args.includes('--rotate-key');
     const dryRun = args.includes('--dry-run');
-    const joinSelf = args.includes('--self') || args.includes('--join-self');
+    const explicitSelf = args.includes('--self') || args.includes('--join-self');
+    const explicitNoSelf = args.includes('--no-self');
+    const explicitWizard = args.includes('--wizard');
+    const noWizard = args.includes('--no-wizard') || args.includes('--yes');
+    const noMaster = args.includes('--no-master');
+    const noOpen = args.includes('--no-open');
+    const explicitOpen = args.includes('--open');
     const noHook = args.includes('--no-hook');
-    const selfName = readFlag(args, '--member') || (() => {
-      try {
-        return userInfo().username || 'Owner';
-      } catch {
-        return 'Owner';
-      }
-    })();
-    const selfEmail = readFlag(args, '--email');
+    const explicitMember = readFlag(args, '--member');
+    const explicitEmail = readFlag(args, '--email');
     const selfQuota = readFlag(args, '--quota');
+
+    let joinSelf = explicitSelf;
+    let selfEmail = explicitEmail;
+    let selfName = explicitMember;
+    let bindMasterAfter = explicitSelf && !noMaster;
+    let openAfter = explicitOpen;
+
+    const targetHostKey = workerName ? sanitizeWorkerName(workerName) : '';
+    const existingHost = targetHostKey ? resolveHostEntry(targetHostKey) : resolveHostEntry('');
+    const isFreshDeploy = !existingHost;
+    const isInteractiveTty = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+    const shouldRunWizard =
+      !dryRun &&
+      !noWizard &&
+      isInteractiveTty &&
+      (explicitWizard || (isFreshDeploy && !explicitSelf && !explicitNoSelf && !explicitEmail && !explicitMember));
+
+    if (shouldRunWizard) {
+      console.log('🚀 agy-family 首次部署向导（Cloudflare Workers + D1 免费层）');
+      const candidates = await discoverLocalAccountCandidates();
+      const picked = await pickAccountInteractive({
+        title: '选择要绑定的家庭组管理员账号',
+        candidates,
+        allowSkip: true,
+        skipLabel: '仅部署看板，暂不把本机加入成员',
+      });
+      if (picked.mode === 'cancel') {
+        console.log('已取消部署。');
+        return;
+      }
+      if (picked.mode === 'account') {
+        joinSelf = true;
+        selfEmail = picked.email;
+        bindMasterAfter = !noMaster;
+        const defaultName =
+          (picked.email && picked.email.split('@')[0]) ||
+          (() => {
+            try {
+              return userInfo().username || 'Owner';
+            } catch {
+              return 'Owner';
+            }
+          })();
+        const enteredName = await promptText({
+          message: '管理员显示名称',
+          defaultValue: defaultName,
+        });
+        if (enteredName === null) {
+          console.log('已取消部署。');
+          return;
+        }
+        selfName = enteredName || defaultName;
+      } else {
+        joinSelf = false;
+        bindMasterAfter = false;
+      }
+      openAfter = !noOpen;
+    }
+
+    if (!selfName) {
+      selfName =
+        (selfEmail && selfEmail.includes('@') ? selfEmail.split('@')[0] : '') ||
+        (() => {
+          try {
+            return userInfo().username || 'Owner';
+          } catch {
+            return 'Owner';
+          }
+        })();
+    }
 
     const res = await deployToCloudflare({
       packageRoot: PACKAGE_ROOT,
@@ -1174,6 +1357,7 @@ async function main() {
       console.log(`  Pricing    : synced ${res.pricingSync.count} model rates from ${res.pricingSync.source}`);
     }
 
+    let createdManager = null;
     if (joinSelf) {
       const existingClient = getOrCreateClientConfig();
       const normExistingUrl = String(existingClient?.url || '').replace(/\/+$/, '');
@@ -1188,6 +1372,7 @@ async function main() {
         });
         const existingMgr = (overview.members || []).find((m) => m.role === 'manager' && m.active);
         if (existingMgr) {
+          createdManager = existingMgr;
           console.log(
             `\nℹ Family Manager "${existingMgr.name}" already exists on this board (skipped creating duplicate manager).`,
           );
@@ -1203,18 +1388,46 @@ async function main() {
             email: selfEmail,
             quotaPct: selfQuota ? Number(selfQuota) : null,
           });
+          createdManager = created.member || null;
           console.log(`\n✓ Created Family Manager "${created.member?.name || selfName}" — joining this device now...`);
           await performJoin({ rawInvite: created.inviteUri, noHook });
         }
       }
+
+      if (bindMasterAfter) {
+        console.log('');
+        const targetEmail = selfEmail || createdManager?.email_address || readLocalActiveEmailHint()?.email || '';
+        await bindMasterAccountLocally({
+          emailAddress: targetEmail,
+          boundSource: targetEmail ? 'explicit' : 'local',
+          boardMgr: createdManager,
+          targetUrl: res.url,
+          targetKey: res.adminKey,
+          probeLive: true,
+        });
+      }
+    }
+
+    if (openAfter) {
+      try {
+        const ticket = await requestWebLoginTicket({ url: res.url, adminKey: res.adminKey, ttlSec: 60 });
+        if (ticket?.loginUrl) {
+          openUrlInSystemBrowser(ticket.loginUrl);
+          console.log(`\n✓ Opened family board in your browser (auto-unlocked as Family Manager).`);
+        }
+      } catch {
+        // Non-fatal if browser open or ticket fails on headless hosts.
+      }
     }
 
     console.log('\nNext steps:');
+    console.log('  Invite member : agy-family invite "Alice" --email "alice@gmail.com" --quota 20');
     console.log('  Open board    : agy-family open');
-    console.log('  Master quota  : agy-family master bind');
-    console.log('  Invite member : agy-family invite "Alice" --email "alice@gmail.com"');
-    if (!joinSelf) {
-      console.log('  Join yourself : agy-family deploy --self --member "YourName"');
+    if (!bindMasterAfter) {
+      console.log('  Master quota  : agy-family master bind');
+    }
+    if (!joinSelf && !existingHost) {
+      console.log('  Join yourself : agy-family deploy --self --member "YourName" --email "master@gmail.com"');
     }
     return;
   }
@@ -1275,9 +1488,11 @@ async function main() {
     console.log(`✓ Created ${m.role === 'manager' ? 'Family Manager' : 'member'} "${m.name || memberName}" on ${url}`);
     if (m.emailHint) console.log(`  Bound Google Email : ${m.emailHint} (SHA-256 account binding)`);
     if (m.quotaPct != null) console.log(`  Quota Share        : ${m.quotaPct}%`);
-    console.log('\nSend this one-line join command (works for both Antigravity Desktop IDE & agy CLI):');
+    console.log('\nOption 1 — Paste into Antigravity / AI chat (recommended for non-technical or Windows members):');
+    console.log(`  帮我安装并加入 Antigravity 家庭组看板：先确认本机 Node.js >= 22.13，然后执行 ${res.joinCommand}，完成后跑一次 agy-family status 确认同步正常。`);
+    console.log('\nOption 2 — Run directly in terminal (Windows / macOS / Linux):');
     console.log(`  ${res.joinCommand}`);
-    console.log('Then open the web board anytime with: agy-family open');
+    console.log('\nThen open the web board anytime with: agy-family open');
     console.log('\nRaw invite code:');
     console.log(`  ${res.inviteUri}`);
     return;
@@ -1377,6 +1592,41 @@ async function main() {
         emailAddress = explicitEmail;
         maskedEmail = maskEmailHint(explicitEmail);
         boundSource = 'explicit';
+      } else if (process.stdin.isTTY && process.stdout.isTTY && !args.includes('--yes') && !args.includes('--no-wizard')) {
+        const localCandidates = await discoverLocalAccountCandidates();
+        const merged = [];
+        const seen = new Set();
+        const mgrEmail = String(boardMgr?.email_address || '').trim().toLowerCase();
+        if (mgrEmail && mgrEmail.includes('@')) {
+          seen.add(mgrEmail);
+          const localMatch = localCandidates.find((c) => c.email === mgrEmail);
+          merged.push({
+            email: mgrEmail,
+            sourceLabel: localMatch
+              ? `看板管理员 · ${localMatch.sourceLabel}`
+              : `看板管理员 "${boardMgr?.name || 'Master'}"`,
+          });
+        }
+        for (const c of localCandidates) {
+          if (seen.has(c.email)) continue;
+          seen.add(c.email);
+          merged.push({ email: c.email, sourceLabel: c.sourceLabel });
+        }
+        const picked = await pickAccountInteractive({
+          title: '选择要绑定的家庭组主号邮箱',
+          candidates: merged,
+          allowSkip: false,
+        });
+        if (picked.mode === 'cancel') {
+          console.log('已取消绑定。');
+          return;
+        }
+        if (picked.mode === 'account' && picked.email) {
+          emailAddress = picked.email;
+          emailHash = hashEmailSha256(picked.email);
+          maskedEmail = maskEmailHint(picked.email);
+          boundSource = picked.email === mgrEmail ? 'board-manager' : 'explicit';
+        }
       } else if (boardMgr && (boardMgr.expected_email_hash || boardMgr.email_address)) {
         emailAddress = String(boardMgr.email_address || '').trim().toLowerCase();
         emailHash = String(boardMgr.expected_email_hash || (emailAddress ? hashEmailSha256(emailAddress) : '')).trim().toLowerCase();
@@ -1392,58 +1642,16 @@ async function main() {
         }
       }
 
-      const saved = {
+      await bindMasterAccountLocally({
+        emailAddress,
         emailHash,
-        ...(emailAddress ? { emailAddress } : {}),
         maskedEmail,
-        boundAt: Date.now(),
-      };
-      const cfgFile = writeMasterConfig(saved);
-      const tap = installStatusLineTap({
-        executable: process.execPath,
-        cliPath: THIS_CLI_PATH,
+        boundSource,
+        boardMgr,
+        targetUrl,
+        targetKey,
+        probeLive: true,
       });
-
-      const displayAcct = emailAddress || maskedEmail || '(will lock onto active agy account)';
-      const srcNote = boundSource === 'board-manager' ? ` (aligned with board manager "${boardMgr?.name || 'Master'}")` : '';
-      console.log(`✓ Bound Master Subscription Account: ${displayAcct}${srcNote}`);
-      console.log(`  Master Config : ${cfgFile} (zero Google tokens stored)`);
-      console.log(
-        `  Quota Capture : installed built-in statusLine tap (${tap.chained ? 'chained seamlessly with your existing statusLine' : 'standalone'})`,
-      );
-
-      if (boardMgr?.expected_email_hash && emailHash && boardMgr.expected_email_hash !== emailHash) {
-        console.warn(
-          `⚠ Warning: Board manager "${boardMgr.name}" is bound to ${boardMgr.email_address || boardMgr.email_hint}, which differs from ${displayAcct}. Server will reject mismatched quota updates until they match.`,
-        );
-      }
-
-      const localNow = readLocalActiveEmailHint();
-      if (localNow?.emailHash && emailHash && localNow.emailHash !== emailHash) {
-        console.log(
-          `ℹ Note: Local Antigravity CLI is currently signed into ${localNow.email || localNow.maskedEmail} (not Master ${displayAcct}).`,
-        );
-        console.log(
-          `  ${localNow.email || localNow.maskedEmail} will NEVER overwrite Master quota; quota auto-syncs whenever ${displayAcct} is active in agy CLI.`,
-        );
-      }
-
-      const existingQ = extractLocalSubscriptionQuota({ masterConfig: saved });
-      if (targetUrl && targetKey) {
-        if (existingQ) {
-          await runMasterQuotaSync({ quiet: false, urlOverride: targetUrl, adminKeyOverride: targetKey });
-        } else if (!localNow?.emailHash || !emailHash || localNow.emailHash === emailHash) {
-          console.log('ℹ Probing live master subscription quota via agy CLI (0 tokens)...');
-          const syncRes = await runMasterQuotaSync({ quiet: false, urlOverride: targetUrl, adminKeyOverride: targetKey, refresh: true });
-          if (!syncRes) {
-            console.log('ℹ Quota auto-refreshes whenever the bound master account is active in agy CLI (0 tokens), or refresh immediately with `agy-family sync --refresh-quota`.');
-          }
-        } else {
-          console.log('ℹ Quota auto-refreshes whenever the bound master account is signed in (or via any verified family member), or refresh with `agy-family sync --refresh-quota`.');
-        }
-      } else {
-        console.log('ℹ No hosted board linked yet — run "agy-family deploy" or "agy-family host link".');
-      }
       return;
     }
 

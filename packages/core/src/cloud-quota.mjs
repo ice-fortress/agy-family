@@ -347,7 +347,7 @@ function buildMetadata(platform, arch, projectId) {
     ideName: 'antigravity',
     ideType: 'ANTIGRAVITY',
     ideVersion: DEFAULT_IDE_VERSION,
-    pluginVersion: '0.6.41',
+    pluginVersion: '0.6.42',
     platform: platformEnum(osName, archName),
     updateChannel: 'stable',
     pluginType: 'GEMINI',

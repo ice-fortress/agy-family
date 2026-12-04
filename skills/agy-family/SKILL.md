@@ -51,8 +51,8 @@ For browser 1-click Cloudflare deploy, Docker, VPS `serve`, or multi-group hosti
 
 ## Common Operations
 
-- **Upgrade client (member)**: `agy-family update` (or for legacy clients `< v0.6.39`: `npm i -g agy-family@latest && agy-family hook on`)
-- **Upgrade client + cloud board (manager)**: `agy-family update --server` (or `npm i -g agy-family@latest && agy-family deploy`)
+- **Upgrade client (member)**: `agy-family update`
+- **Upgrade client + cloud board (manager)**: `agy-family update --server`
 - **Inspect exact uploaded JSON (privacy audit)**: `agy-family audit` (or `agy-family sync --dry-run`)
 - **Force full resync & quota refresh**: `agy-family sync --full --refresh-quota`
 - **List hosted & joined groups / inspect host**: `agy-family ls` · `agy-family host show` (`adminKey` redacted by default; never pass `--reveal-key` in AI chat logs)
@@ -65,7 +65,7 @@ For browser 1-click Cloudflare deploy, Docker, VPS `serve`, or multi-group hosti
 | `Invalid or revoked member token` | Manager rotated invite token | Ask manager for fresh invite and re-run `agy-family join "..."` |
 | Admin browser session asks to re-unlock | `AGY_FAMILY_ADMIN_KEY` rotated or board upgraded to `>= v0.6.40` (key-bound `HttpOnly` sessions) | Run `agy-family open` to issue a fresh bound admin session cookie |
 | `非家庭组号 · 免计` (`mismatch`) | Active Google account differs from bound family email | Expected isolation — usage on personal/work account is excluded (and personal email hash is never sent); switch back to family email to resume |
-| Outdated client badge (`旧版`) | Older CLI missing latest sync/compaction/security fixes | Run `agy-family update` (or `npm i -g agy-family@latest && agy-family hook on`) |
+| Outdated client badge (`旧版`) | Older CLI missing latest sync/compaction/security fixes | Run `agy-family update` |
 | Stale 5h/weekly quota | IDE-only user hasn't synced recently or 429 backoff | Run `agy-family sync --refresh-quota` |
 
 For detailed CLI flags, Docker/VPS setups, multi-group host commands, quota math, and deep diagnostics, see [REFERENCE.md](REFERENCE.md).

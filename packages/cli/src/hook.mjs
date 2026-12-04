@@ -69,7 +69,7 @@ Never print or expose secrets (\`AGY_FAMILY_ADMIN_KEY\`, \`host.json\`/\`hosts.j
   - \`Invalid or revoked member token\`: ask manager for a fresh invite and re-run \`agy-family join "..."\`.
   - Admin console re-prompts after key rotation / \`v0.6.40\` upgrade: run \`agy-family open\` to issue a fresh key-bound \`HttpOnly\` admin session.
   - \`mismatch\` (\`非家庭组号 · 免计\`): active Google account differs from bound family email; non-family usage is safely excluded.
-  - Outdated client (\`旧版\`): upgrade with \`agy-family update\` (or \`npm i -g agy-family@latest && agy-family hook on\`).
+  - Outdated client (\`旧版\`): upgrade with \`agy-family update\`.
 `;
 
 function shQuote(value) {
@@ -727,7 +727,7 @@ export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(),
   const { payload, scan, nextSyncedHashes, nextAccountLedger } = await buildSyncPayload({
     deviceId,
     clientKind: 'cli',
-    clientVersion: '0.6.41',
+    clientVersion: '0.6.42',
     home,
     fileCache: cache,
     syncedHashes: prevHashes,

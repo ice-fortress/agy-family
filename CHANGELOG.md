@@ -2,6 +2,11 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.42] - 2026-12-03
+
+### Improved
+- **Unified `agy-family update` upgrade UX (`packages/server-core/src/ui.mjs`, `packages/cli/src/hook.mjs`, `skills/agy-family/`)**: Simplified the dashboard upgrade modal, outdated client tooltips, and Agent Skill instructions to show the one-command `agy-family update` (and `agy-family update --server` for managers) flow.
+
 ## [0.6.41] - 2026-12-03
 
 ### Added

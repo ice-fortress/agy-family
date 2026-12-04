@@ -96,7 +96,7 @@ HOST=127.0.0.1 npm run serve
 5. **Risk / integrity alert appears on board**:
    - Expand the member row or open Admin Console → Notifications/Audit for the plain-language explanation.
    - Server always protects historical usage with monotonic `MAX()`. Alerts trigger only on material wipes (corroborated DB deletion, single-hour drop `>= 50%` & `>= $3`, multi-hour drop `>= $5`, or significant unattributed shared-pool drops).
-   - If triggered by an old client (`< v0.6.34`) during context compaction, upgrade that client (`agy-family update`, or `npm i -g agy-family@latest && agy-family hook on`) and optionally clear historical noise in Admin Console → Audit (`清空记录`).
+   - If triggered by an old client during context compaction, upgrade that client (`agy-family update`) and optionally clear historical noise in Admin Console → Audit (`清空记录`).
 6. **Admin console asks to log in again after key rotation or `v0.6.40` upgrade**:
    - Admin `HttpOnly` sessions are cryptographically bound to `sha256(AGY_FAMILY_ADMIN_KEY)`. Run `agy-family open` (or re-enter `AGY_FAMILY_ADMIN_KEY` in Admin Console) to mint a new bound session cookie.
 

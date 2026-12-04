@@ -2712,7 +2712,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.41 · 点击查看更新方式">v0.6.41</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.42 · 点击查看更新方式">v0.6.42</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2916,7 +2916,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     <span class="foot-right mono">
       <a class="foot-link" id="footerGithubLink" href="https://github.com/xy-tuoren/agy-family" target="_blank" rel="noopener noreferrer">GitHub</a>
       <span aria-hidden="true">·</span>
-      <span id="footerVersion">agy-family v0.6.41 · MIT</span>
+      <span id="footerVersion">agy-family v0.6.42 · MIT</span>
     </span>
   </footer>
 </main>
@@ -2951,7 +2951,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.41</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.42</div>
       </div>
     </aside>
 
@@ -3365,8 +3365,8 @@ function renderClientVersionTag(kind, version, serverVer, opts) {
   const txt = (kindLabel ? kindLabel + ' ' : '') + 'v' + ver + (isOutdated ? (lang === 'zh' ? ' 旧版' : ' old') : '');
   const tip = isOutdated
     ? (lang === 'zh'
-        ? '当前 ' + (kindLabel || '客户端') + ' v' + ver + '，服务端已是 v' + refVer + '（可执行 npm i -g agy-family@latest && agy-family hook on 更新）'
-        : 'Running ' + (kindLabel || 'client') + ' v' + ver + '; server is v' + refVer)
+        ? '当前 ' + (kindLabel || '客户端') + ' v' + ver + '，服务端已是 v' + refVer + '（可执行 agy-family update 一键更新）'
+        : 'Running ' + (kindLabel || 'client') + ' v' + ver + '; server is v' + refVer + ' (run agy-family update)')
     : (lang === 'zh'
         ? '当前 ' + (kindLabel || '客户端') + ' 版本 v' + ver + (refVer ? '（已是最新）' : '')
         : 'Client ' + (kindLabel || '') + ' v' + ver + (refVer ? ' (latest)' : ''));
@@ -3553,12 +3553,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.41');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.42');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.41';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.42';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3575,44 +3575,46 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.41').replace(/^v/i, '').trim();
-  const upgradeCmd = 'npm i -g agy-family@latest && agy-family hook on && agy-family sync';
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.42').replace(/^v/i, '').trim();
+  const upgradeCmd = 'agy-family update';
   if (lang === 'zh') {
     el.innerHTML =
       '<div class="guide-card">' +
         '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">' +
-          '<strong>当前版本与老成员升级</strong>' +
+          '<strong>当前版本与一键升级</strong>' +
           '<span class="ntag ntag-good mono">v' + esc(curVer) + '</span>' +
         '</div>' +
-        '<div style="color:var(--body);margin-top:6px;line-height:1.6">已加入的成员无需重新填邀请码，运行下方命令即可升级到最新版并刷新 <code>statusLine</code> 协同额度采集：</div>' +
+        '<div style="color:var(--body);margin-top:6px;line-height:1.6">已加入的成员无需重新填邀请码，终端运行一行命令即可升级到最新版并自动刷新 <code>/family</code> 钩子与额度采集：</div>' +
         '<div style="display:flex;align-items:center;gap:8px;margin-top:8px">' +
           '<div class="code-block mono" style="flex:1;margin:0">' + esc(upgradeCmd) + '</div>' +
           '<button type="button" class="btn" id="copyUpgradeCmdBtn" style="flex-shrink:0">复制</button>' +
         '</div>' +
+        '<div style="color:var(--muted);font-size:11.5px;margin-top:6px">管理员如需连同云端看板一起升级，可执行 <code>agy-family update --server</code>。</div>' +
       '</div>' +
       '<div class="guide-card"><strong>统一 CLI 一行接入（Windows / macOS / Linux · 桌面 IDE 与 agy CLI 通用）</strong>' +
       '<div style="color:var(--body);margin-top:6px;line-height:1.6">复制家庭组管理员发来的 1 行命令在终端执行（需 Node.js ≥ 22.13），即可同时托管本机 <strong>Antigravity 桌面版 IDE + agy CLI</strong>，开启对话级自动同步并全局注册 <code>/family</code> 零 Token 指令：</div>' +
       '<div class="code-block mono">npm i -g agy-family &amp;&amp; agy-family join "agyfam://join?d=..."</div>' +
-      '<div style="color:var(--muted);font-size:11.5px;margin-top:6px">在桌面 IDE 或 CLI 对话框随时输入 <code>/family</code>、<code>/family 7d</code>、<code>/family sync</code>、<code>/family audit</code>（0 Token 消耗）。</div></div>' +
+      '<div style="color:var(--muted);font-size:11.5px;margin-top:6px">在桌面 IDE 或 CLI 对话框随时输入 <code>/family</code>、<code>/family 7d</code>、<code>/family open</code>、<code>/family sync</code>、<code>/family audit</code>（0 Token 消耗）。</div></div>' +
       '<div class="guide-card"><strong>隐私承诺与非家庭组号自动免计</strong>' +
       '<div style="color:var(--body);margin-top:6px;line-height:1.6">仅只读扫描本机对话的数值统计（按小时汇总 / 模型 / Token 计数），<strong>绝不上传 Prompt、代码、路径或 Google 凭据</strong>；若管理员绑定了家庭组邮箱 <code>SHA-256</code> 指纹，切到个人/工作号期间产生的用量会自动排除免计。</div></div>';
   } else {
     el.innerHTML =
       '<div class="guide-card">' +
         '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">' +
-          '<strong>Current Version &amp; Member Upgrade</strong>' +
+          '<strong>Current Version &amp; One-Command Upgrade</strong>' +
           '<span class="ntag ntag-good mono">v' + esc(curVer) + '</span>' +
         '</div>' +
-        '<div style="color:var(--body);margin-top:6px;line-height:1.6">Existing members keep their credentials and do not need to re-join. Run one line to upgrade and refresh <code>statusLine</code> quota sync:</div>' +
+        '<div style="color:var(--body);margin-top:6px;line-height:1.6">Existing members keep their credentials and do not need to re-join. Run one command to upgrade and automatically refresh <code>/family</code> hooks &amp; quota sync:</div>' +
         '<div style="display:flex;align-items:center;gap:8px;margin-top:8px">' +
           '<div class="code-block mono" style="flex:1;margin:0">' + esc(upgradeCmd) + '</div>' +
           '<button type="button" class="btn" id="copyUpgradeCmdBtn" style="flex-shrink:0">Copy</button>' +
         '</div>' +
+        '<div style="color:var(--muted);font-size:11.5px;margin-top:6px">Managers can run <code>agy-family update --server</code> to upgrade both the CLI and cloud board together.</div>' +
       '</div>' +
       '<div class="guide-card"><strong>Unified One-Line CLI Setup (Windows / macOS / Linux · Desktop IDE &amp; agy CLI)</strong>' +
       '<div style="color:var(--body);margin-top:6px;line-height:1.6">Run the 1-line command from your family manager (requires Node.js ≥ 22.13) to cover both <strong>Antigravity Desktop IDE and agy CLI</strong>, enable per-turn delta sync, and register <code>/family</code> everywhere:</div>' +
       '<div class="code-block mono">npm i -g agy-family &amp;&amp; agy-family join "agyfam://join?d=..."</div>' +
-      '<div style="color:var(--muted);font-size:11.5px;margin-top:6px">Type <code>/family</code>, <code>/family 7d</code>, <code>/family sync</code>, or <code>/family audit</code> anytime in IDE or CLI with 0 tokens.</div></div>' +
+      '<div style="color:var(--muted);font-size:11.5px;margin-top:6px">Type <code>/family</code>, <code>/family 7d</code>, <code>/family open</code>, <code>/family sync</code>, or <code>/family audit</code> anytime in IDE or CLI with 0 tokens.</div></div>' +
       '<div class="guide-card"><strong>Privacy &amp; Non-Family Account Auto-Skip</strong>' +
       '<div style="color:var(--body);margin-top:6px;line-height:1.6">Scans only local read-only SQLite numeric stats — never prompts, code, paths, or credentials. When a family email SHA-256 is bound, switching to any other Google account automatically skips non-family usage.</div></div>';
   }

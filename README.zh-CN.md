@@ -38,12 +38,12 @@ npm i -g agy-family
 agy-family join "agyfam://join?d=..."
 ```
 
-装好后每轮对话自动增量同步，并在 **Antigravity IDE 与 `agy` CLI** 中自带零 Token `/family` 指令：
-- `/family` · `/family 7d` · `/family cycle` — 行内查看家庭组排行与个人进度（**0 Token**）
-- `/family open`（或终端 `agy-family open`）— 一键免密在浏览器打开网页看板
-- `/family sync` · `/family audit` — 立即手动同步 / 逐字节审查最近上报 JSON
+装好后每轮对话自动增量同步，并会自动在 **Antigravity IDE 与 `agy` CLI** 中注册内部斜杠指令 `/family`（通过 `~/.gemini/skills/family/SKILL.md` + `PreInvocation` 钩子本地 **0 Token** 执行；如需手动启用或刷新可执行 `agy-family hook on`）：
+- `/family` · `/family 7d` · `/family cycle` · `/family 30d` — 行内查看家庭组排行与个人进度（**0 Token**）
+- `/family ls` · `/family open`（或终端 `agy-family open`）— 查看已托管/加入的家庭组，或一键免密打开网页看板
+- `/family sync` · `/family audit` · `/family join` · `/family leave` — 立即手动同步、逐字节审查上报 JSON 或切换家庭组
 - `agy-family update` — 一键升级 CLI 并刷新 Hook 与 Skill（管理员加 `--server` 可同时升级云端看板）
-- `agy-family uninstall` — 一键彻底清理本地 Hook、Skill 与凭据
+- `agy-family uninstall` — 一键清理本地 Hook、Skill 与成员凭据（默认保留托管看板密钥，加 `--purge-hosts` 可一并清除）
 
 ### 3. AI Agent Skill（直接让 AI 帮你部署、邀请与排障）
 
@@ -84,18 +84,21 @@ agy-family host link --url https://你的看板.workers.dev --admin-key adm_...
 <details>
 <summary><strong>方式 B：Docker / VPS 自托管（预构建多架构镜像 · 内置 SQLite）</strong></summary>
 
-一行脚本自动生成强随机密钥并启动 `ghcr.io/xy-tuoren/agy-family:latest`（支持 `amd64` / `arm64`）：
+一行脚本通过 `umask 077` 安全生成强随机密钥、默认绑定 `127.0.0.1:8787` 并以最小容器权限（`cap_drop: ALL`、`no-new-privileges`）启动 `ghcr.io/xy-tuoren/agy-family:latest`（支持 `amd64` / `arm64`）：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/docker-deploy.sh | bash
 ```
+
+> 推荐前置 Caddy / Nginx / Cloudflare Tunnel 并在 `.env` 中开启 `TRUST_PROXY=1`（或 `TRUST_PROXY=cloudflare`）以准确识别真实 IP；仅在确认直连暴露端口时再设置 `BIND_HOST=0.0.0.0`。
 
 或直接 `docker run`：
 
 ```sh
 export AGY_FAMILY_ADMIN_KEY="$(openssl rand -hex 32)"
 docker run -d --name agy-family --restart unless-stopped \
-  -p 8787:8787 \
+  --cap-drop ALL --security-opt no-new-privileges \
+  -p 127.0.0.1:8787:8787 \
   -e AGY_FAMILY_ADMIN_KEY \
   -e BOARD_TITLE="Antigravity 家庭组透明看板" \
   -v agy_family_data:/data \
@@ -120,12 +123,13 @@ agy-family serve --port 8787
 - **多家庭组与主号管理**：
   ```sh
   agy-family ls                      # 查看全部托管/加入的家庭组、网址与账号状态
+  agy-family host show [--reveal-key]# 查看当前托管看板信息（默认脱敏隐藏 Admin Key）
   agy-family host use <组名或序号>    # 切换当前默认托管的家庭组
   agy-family open <组名或序号>        # 免密打开指定家庭组看板
   agy-family open --link             # 生成 5 分钟单次手机临时链接
   agy-family master bind             # ↑/↓ 重新选择并绑定主号额度来源
   ```
-- **macOS / Linux 免 npm 脚本安装**：
+- **macOS / Linux 免 npm 脚本安装**（强制 HTTPS TLS 1.2+，支持 `AGY_FAMILY_VERSION=v0.6.40` 指定版本与 `AGY_FAMILY_SHA256=<hex>` 校验）：
   ```sh
   curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/install.sh | bash -s -- "agyfam://join?d=..."
   ```

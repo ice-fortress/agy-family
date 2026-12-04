@@ -38,12 +38,12 @@ npm i -g agy-family
 agy-family join "agyfam://join?d=..."
 ```
 
-Then use zero-token `/family` commands anywhere in **Antigravity IDE** or **`agy` CLI**:
-- `/family` · `/family 7d` · `/family cycle` — view family leaderboard & personal quota progress (**0 tokens**)
-- `/family open` (or `agy-family open`) — passwordless browser dashboard login
-- `/family sync` · `/family audit` — immediate sync or inspect the exact last uploaded JSON
+Then use zero-token `/family` slash commands directly inside **Antigravity IDE** or **`agy` CLI** (auto-registered via `~/.gemini/skills/family/SKILL.md` + `PreInvocation` hook; run `agy-family hook on` anytime to enable/refresh):
+- `/family` · `/family 7d` · `/family cycle` · `/family 30d` — view family leaderboard & personal quota progress (**0 tokens**)
+- `/family ls` · `/family open` (or terminal `agy-family open`) — list groups or passwordless browser dashboard login
+- `/family sync` · `/family audit` · `/family join` · `/family leave` — sync, inspect exact last uploaded JSON, or switch groups
 - `agy-family update` — upgrade CLI & refresh hooks in one command (`agy-family update --server` also upgrades your cloud board)
-- `agy-family uninstall` — cleanly remove hooks, `/family` skill, and local credentials
+- `agy-family uninstall` — remove hooks, `/family` skill, and member credentials (pass `--purge-hosts` to also delete saved host admin keys)
 
 ### 3. AI Agent Skill (Let Your AI Deploy, Manage & Troubleshoot)
 
@@ -84,18 +84,21 @@ agy-family host link --url https://your-board.workers.dev --admin-key adm_...
 <details>
 <summary><strong>Option B: Docker / VPS Self-Hosting (Prebuilt Multi-Arch Image)</strong></summary>
 
-One-line installer (generates strong `AGY_FAMILY_ADMIN_KEY`, writes `~/agy-family/.env` with `0600`, pulls `ghcr.io/xy-tuoren/agy-family:latest` for `amd64`/`arm64`):
+One-line installer (generates strong `AGY_FAMILY_ADMIN_KEY`, writes `~/agy-family/.env` with `umask 077` / `0600`, binds `127.0.0.1:8787` by default with `cap_drop: ALL` and `no-new-privileges`, pulls `ghcr.io/xy-tuoren/agy-family:latest` for `amd64`/`arm64`):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/docker-deploy.sh | bash
 ```
+
+> Put Caddy/Nginx/Cloudflare Tunnel in front and set `TRUST_PROXY=1` (or `TRUST_PROXY=cloudflare`) in `.env` so client IPs and rate limits see real addresses; set `BIND_HOST=0.0.0.0` only if intentionally exposing port `8787` directly.
 
 Or run directly with `docker run`:
 
 ```sh
 export AGY_FAMILY_ADMIN_KEY="$(openssl rand -hex 32)"
 docker run -d --name agy-family --restart unless-stopped \
-  -p 8787:8787 \
+  --cap-drop ALL --security-opt no-new-privileges \
+  -p 127.0.0.1:8787:8787 \
   -e AGY_FAMILY_ADMIN_KEY \
   -e BOARD_TITLE="Antigravity Family Board" \
   -v agy_family_data:/data \
@@ -120,12 +123,13 @@ agy-family serve --port 8787
 - **Multi-group management**:
   ```sh
   agy-family ls                          # List all hosted & joined family groups
+  agy-family host show [--reveal-key]    # Show active hosted group (admin key redacted by default)
   agy-family host use <group-name|index> # Switch active hosted group
   agy-family open <group-name|index>     # Passwordless browser login
   agy-family open --link                 # Print 5-minute single-use mobile link
   agy-family master bind                 # Re-pick / bind master account with ↑/↓
   ```
-- **macOS / Linux curl installer** (without npm):
+- **macOS / Linux curl installer** (without npm; enforces HTTPS TLS 1.2+, supports `AGY_FAMILY_VERSION=v0.6.40` and `AGY_FAMILY_SHA256=<hex>`):
   ```sh
   curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/install.sh | bash -s -- "agyfam://join?d=..."
   ```

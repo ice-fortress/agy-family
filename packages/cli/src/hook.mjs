@@ -64,11 +64,12 @@ Never print or expose secrets (\`AGY_FAMILY_ADMIN_KEY\`, \`host.json\`/\`hosts.j
 - **Bind master quota / invite member / link board**:
   \`agy-family master bind\` · \`agy-family invite "<Name>" --email "<gmail>" --quota 20\` · \`agy-family host link --url <url> --admin-key <key>\`
 - **Member join / upgrade / uninstall**:
-  \`npm i -g agy-family && agy-family join "agyfam://join?d=..."\` · \`agy-family update\` · \`agy-family uninstall\`
+  \`npm i -g agy-family && agy-family join "agyfam://join?d=..."\` · \`agy-family update\` · \`agy-family uninstall [--purge-hosts]\`
 - **Quick diagnostics**:
   - \`Invalid or revoked member token\`: ask manager for a fresh invite and re-run \`agy-family join "..."\`.
+  - Admin console re-prompts after key rotation / \`v0.6.40\` upgrade: run \`agy-family open\` to issue a fresh key-bound \`HttpOnly\` admin session.
   - \`mismatch\` (\`非家庭组号 · 免计\`): active Google account differs from bound family email; non-family usage is safely excluded.
-  - Outdated client (\`旧版\`): upgrade with \`npm i -g agy-family@latest && agy-family hook on\`.
+  - Outdated client (\`旧版\`): upgrade with \`agy-family update\` (or \`npm i -g agy-family@latest && agy-family hook on\`).
 `;
 
 function shQuote(value) {

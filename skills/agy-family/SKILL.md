@@ -45,8 +45,9 @@ For browser 1-click Cloudflare deploy, Docker, VPS `serve`, or multi-group hosti
    agy-family status --period 7d
    agy-family open
    ```
-3. Inside Antigravity IDE or `agy` CLI chat, use zero-token `/family` commands (handled by the `PreInvocation` hook before calling the model):
-   `/family`, `/family 7d`, `/family cycle`, `/family ls`, `/family open`, `/family sync`, `/family audit`.
+3. Inside Antigravity IDE or `agy` CLI chat, `/family` is auto-registered as a built-in zero-token slash command (`~/.gemini/skills/family/SKILL.md` + `PreInvocation` hook in `~/.gemini/config/hooks.json`; run `agy-family hook on` anytime to enable/refresh):
+   `/family`, `/family 7d`, `/family cycle`, `/family 30d`, `/family ls`, `/family open`, `/family sync`, `/family audit`, `/family join`, `/family leave`, `/family help`.
+   Natural-language follow-ups (e.g. `/family invite Alice` or `/family why did usage spike?`) automatically pass through to the AI agent with this skill loaded.
 
 ## Common Operations
 
@@ -54,16 +55,17 @@ For browser 1-click Cloudflare deploy, Docker, VPS `serve`, or multi-group hosti
 - **Upgrade client + cloud board (manager)**: `agy-family update --server` (or `npm i -g agy-family@latest && agy-family deploy`)
 - **Inspect exact uploaded JSON (privacy audit)**: `agy-family audit` (or `agy-family sync --dry-run`)
 - **Force full resync & quota refresh**: `agy-family sync --full --refresh-quota`
-- **List all hosted & joined groups**: `agy-family ls`
-- **Remove local integration & credentials**: `agy-family uninstall`
+- **List hosted & joined groups / inspect host**: `agy-family ls` · `agy-family host show` (`adminKey` redacted by default; never pass `--reveal-key` in AI chat logs)
+- **Remove local integration & credentials**: `agy-family uninstall` (preserves saved host admin keys unless `--purge-hosts` is explicitly passed)
 
 ## Quick Troubleshooting
 
 | Symptom | Likely Cause | Action |
 | :--- | :--- | :--- |
 | `Invalid or revoked member token` | Manager rotated invite token | Ask manager for fresh invite and re-run `agy-family join "..."` |
-| `非家庭组号 · 免计` (`mismatch`) | Active Google account differs from bound family email | Expected isolation — usage on personal/work account is excluded; switch back to family email to resume |
-| Outdated client badge (`旧版`) | Older CLI missing latest sync/compaction fixes | Run `agy-family update` (or `npm i -g agy-family@latest && agy-family hook on`) |
+| Admin browser session asks to re-unlock | `AGY_FAMILY_ADMIN_KEY` rotated or board upgraded to `>= v0.6.40` (key-bound `HttpOnly` sessions) | Run `agy-family open` to issue a fresh bound admin session cookie |
+| `非家庭组号 · 免计` (`mismatch`) | Active Google account differs from bound family email | Expected isolation — usage on personal/work account is excluded (and personal email hash is never sent); switch back to family email to resume |
+| Outdated client badge (`旧版`) | Older CLI missing latest sync/compaction/security fixes | Run `agy-family update` (or `npm i -g agy-family@latest && agy-family hook on`) |
 | Stale 5h/weekly quota | IDE-only user hasn't synced recently or 429 backoff | Run `agy-family sync --refresh-quota` |
 
 For detailed CLI flags, Docker/VPS setups, multi-group host commands, quota math, and deep diagnostics, see [REFERENCE.md](REFERENCE.md).

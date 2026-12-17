@@ -14,7 +14,7 @@ const group = /^[1-6p]$/;
 
 // IDs are supplied once by the user. Never invoke Orca or inspect authentication files.
 async function mapAccounts(path, scope) {
-  console.log('用 orca account list 核对已保存的 Antigravity 账号 ID。每行输入「家庭编号 账号ID」或「p 账号ID」。');
+  console.log('用 orca account list --agent antigravity 核对已保存的账号 ID。每行输入「家庭编号 账号ID」或「p 账号ID」。');
   console.log('家庭编号为 1–6，p 表示个人。空行保存并替换本机此配置的映射。请勿输入邮箱或凭据。');
   const lines = createInterface({ input: process.stdin, terminal: false });
   const accounts = {};
@@ -23,7 +23,7 @@ async function mapAccounts(path, scope) {
       if (!line.trim()) break;
       const [label, id, extra] = line.trim().split(/\s+/);
       const key = digest(scope + ':' + id);
-      if (!group.test(label) || !id || !/^[\w-]{1,200}$/.test(id) || extra || accounts[key]) {
+      if (!group.test(label) || !id || /^system$/i.test(id) || !/^[\w-]{1,200}$/.test(id) || extra || accounts[key]) {
         throw new Error('账号映射格式错误或 ID 重复，未保存。');
       }
       accounts[key] = label;
@@ -35,13 +35,16 @@ async function mapAccounts(path, scope) {
   console.log('映射已保存。完全退出 Orca 后运行 agy-family orca-preview。');
 }
 
+// Only these messages may cross the CLI boundary. SQLite errors can contain paths.
+class PreviewError extends Error {}
+
 // SQLite readOnly may still create or modify a shared WAL index. Immutable is safe only
 // for a closed store. Reject sidecars and recheck every file before returning estimates.
 function closedFile(path) {
   const st = lstatSync(path, { bigint: true });
-  if (!st.isFile() || st.nlink !== 1n ||
-      ['-wal', '-shm', '-journal'].some(suffix => lstatSync(path + suffix, { throwIfNoEntry: false }))) {
-    throw new Error('unsafe database');
+  if (!st.isFile() || st.nlink !== 1n) throw new PreviewError('非普通文件或链接');
+  if (['-wal', '-shm', '-journal'].some(suffix => lstatSync(path + suffix, { throwIfNoEntry: false }))) {
+    throw new PreviewError('有 WAL、SHM 或回滚日志旁文件');
   }
   return [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join(':');
 }
@@ -54,7 +57,7 @@ function readClosed(path, files, tables, read) {
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON');
     const schema = db.prepare('PRAGMA main.table_list').all();
     if (!tables.every(name => schema.some(t => t.name === name && t.type === 'table'))) {
-      throw new Error('unsupported tables');
+      throw new PreviewError('表结构不兼容');
     }
     return read(db);
   } finally { db.close(); }
@@ -63,20 +66,34 @@ function readClosed(path, files, tables, read) {
 // Orca v1.4.312 internal schema. Project scalars for root turns only, never the
 // transcript, current login, account home or raw JSON. A resumed handle must still
 // identify one conversation. Keep unmapped windows in the overlap check.
-function turnWindows(db, scope, accounts) {
-  if (db.prepare('PRAGMA user_version').get().user_version !== 2) throw new Error('unsupported schema');
+function turnWindows(db, scope) {
+  if (db.prepare('PRAGMA user_version').get().user_version !== 2) throw new PreviewError('域库版本不兼容');
   const rows = db.prepare(`
-    SELECT r.session_id AS id, j.turn_id AS turn,
+    SELECT r.session_id AS id,
       json_extract(record_json,'$.providerHandleChain[0].handle.nativeId') AS native,
-      json_extract(payload_json,'$.body.startedAt') AS start, turn_completed_at AS end,
-      json_extract(launch_account_json,'$.accountId') AS account,
-      json_extract(launch_account_json,'$.route') AS route,
-      json_type(launch_account_json,'$.fence')='integer' AND coalesce(execution_owner,owner_fence)>0
-        AND json_extract(launch_account_json,'$.fence')=coalesce(execution_owner,owner_fence) AS pinned,
-      lifecycle_state AS state
+      CASE WHEN kind='status' AND json_type(payload_json,'$.body.turnLifecycle.startedAt') IN ('integer','real')
+        THEN json_extract(payload_json,'$.body.turnLifecycle.startedAt')
+        WHEN kind='turn' AND json_type(payload_json,'$.body.startedAt') IN ('integer','real')
+        THEN json_extract(payload_json,'$.body.startedAt') END AS start,
+      CASE WHEN json_extract(payload_json, CASE kind WHEN 'status' THEN '$.body.turnLifecycle.completedAt'
+        ELSE '$.body.completedAt' END)=turn_completed_at THEN turn_completed_at END AS end,
+      CASE WHEN hidden=0 AND kind='turn' AND json_extract(payload_json,'$.body.kind')='turn'
+        AND lifecycle_state='completed' AND json_extract(payload_json,'$.body.state')=lifecycle_state
+        AND length(turn_id)>0 AND json_type(payload_json,'$.body.turnId')='text'
+        AND json_extract(payload_json,'$.body.turnId')=turn_id
+        AND json_extract(launch_account_json,'$.route')='managed'
+        AND json_type(launch_account_json,'$.accountId')='text'
+        AND json_type(launch_account_json,'$.fence')='integer' AND coalesce(execution_owner,owner_fence)>0
+        AND json_extract(launch_account_json,'$.fence')=coalesce(execution_owner,owner_fence)
+        AND json_type(launch_account_json,'$.accountHome.kind') IS NULL
+        AND json_extract(launch_account_json,'$.accountHome.variable')='GEMINI_HOME'
+        AND json_type(launch_account_json,'$.accountHome.path')='text'
+        AND length(json_extract(launch_account_json,'$.accountHome.path')) BETWEEN 1 AND 4096
+        AND instr(json_extract(launch_account_json,'$.accountHome.path'),char(0))=0
+        THEN json_extract(launch_account_json,'$.accountId') END AS account
     FROM agent_session_records r JOIN journal_chat_state c USING(session_id)
     JOIN journal_items j ON j.session_id=r.session_id AND j.epoch=c.epoch
-    WHERE json_extract(record_json,'$.schemaVersion')=2
+    WHERE CASE WHEN json_valid(record_json) THEN json_extract(record_json,'$.schemaVersion')=2
       AND json_extract(record_json,'$.provider')='antigravity'
       AND json_extract(record_json,'$.sessionId')=r.session_id
       AND json_extract(record_json,'$.location.executionHostId')='local'
@@ -84,72 +101,103 @@ function turnWindows(db, scope, accounts) {
       AND json_array_length(record_json,'$.providerHandleChain')>0
       AND NOT EXISTS (SELECT 1 FROM json_each(record_json,'$.providerHandleChain') h
         WHERE json_extract(h.value,'$.handle.agent') IS NOT 'antigravity'
+           OR json_extract(h.value,'$.handle.transport') IS NOT 'acp'
            OR json_extract(h.value,'$.handle.nativeId') IS NOT json_extract(record_json,'$.providerHandleChain[0].handle.nativeId'))
-      AND root=1 AND hidden=0 AND subagent_row=0 AND turn_marker=1 AND kind='turn'
+      END AND root=1 AND subagent_row=0 AND turn_marker=1 AND kind IN ('turn','status')
   `).all();
   const windows = new Map();
   for (const row of rows) {
     if (!row.native || typeof row.native !== 'string') continue;
     const session = 'orca:' + digest(row.id).slice(0, 32) + ':' + row.native + '.db';
     const list = windows.get(session) || [];
-    const label = row.pinned && row.state === 'completed' && row.route === 'managed' && typeof row.account === 'string'
-      ? accounts[digest(scope + ':' + row.account)] : null;
-    list.push({ start: row.start, end: row.end, turn: row.turn, label: group.test(label) ? label : '?' });
+    // Hidden and legacy rows veto overlap only. An interrupted turn with a known
+    // opening cannot invalidate earlier steps. Never infer its end from the next turn.
+    const start = Number.isSafeInteger(row.start) && row.start > 0 ? row.start : -Infinity;
+    const end = Number.isFinite(start) && Number.isSafeInteger(row.end) && row.end >= start ? row.end : Infinity;
+    const proven = Number.isFinite(start) && Number.isFinite(end) && end > start && row.account;
+    list.push({ start, end, key: proven ? digest(scope + ':' + row.account) : null });
     windows.set(session, list);
-  }
-  // An unbounded turn could overlap any other estimate in the same session.
-  for (const [session, list] of windows) {
-    if (list.some(w => !w.turn || !Number.isSafeInteger(w.start) || !Number.isSafeInteger(w.end) ||
-        w.start <= 0 || w.start >= w.end)) windows.delete(session);
   }
   return windows;
 }
 
 async function estimate(profile, scope, accounts) {
   const files = new Map();
+  const skipped = new Map();
+  function skip(reason) {
+    skipped.set(reason, (skipped.get(reason) || 0) + 1);
+  }
   const windows = readClosed(join(profile, 'agent-session-domain.db'), files,
-    ['agent_session_records', 'journal_chat_state', 'journal_items'], db => turnWindows(db, scope, accounts));
+    ['agent_session_records', 'journal_chat_state', 'journal_items'], db => turnWindows(db, scope));
 
   // Restrict discovery to native slots in this profile. Do not follow aliases outside it.
   const parent = join(profile, 'agy-sessions');
-  if (!lstatSync(parent).isDirectory()) throw new Error('unsupported profile');
+  const store = lstatSync(parent, { throwIfNoEntry: false });
+  if (store && !store.isDirectory()) throw new PreviewError('槽位目录不是本机普通目录');
   const roots = [];
-  for (const slot of readdirSync(parent, { withFileTypes: true })) {
-    if (!slot.isDirectory() || !/^[a-f0-9]{32}$/.test(slot.name)) continue;
+  for (const slot of store ? readdirSync(parent, { withFileTypes: true }) : []) {
+    if (!/^[a-f0-9]{32}$/.test(slot.name)) continue;
+    if (!slot.isDirectory()) { skip('非目录或链接'); continue; }
     const dir = join(parent, slot.name, 'conversations');
-    if (lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
-      roots.push({ source: 'orca', rootId: slot.name, dir });
-    }
+    const st = lstatSync(dir, { throwIfNoEntry: false });
+    if (!st) continue;
+    if (!st.isDirectory()) { skip('非目录或链接'); continue; }
+    roots.push({ source: 'orca', rootId: slot.name, dir });
   }
 
   // Keep the scanner's fork reconciliation and repeated occurrences. Its normal
   // metadata-only projection omits the type needed to withhold compaction calls.
-  const compact = new Set();
+  const withheld = new Set();
   const reader = {
     name: 'orca-preview',
     readStepMetadata(path) {
-      return readClosed(path, files, ['steps'], db =>
-        db.prepare('SELECT step_type, metadata FROM steps WHERE ' + STEP_USAGE_WHERE).all().map(row => {
-          if (row.step_type === 23) compact.add(stepFingerprint(row.metadata));
-          return row.metadata;
-        }));
+      // Drop the whole file before fork reconciliation. Never read a stale main file past WAL.
+      try {
+        return readClosed(path, files, ['steps'], db =>
+          db.prepare('SELECT step_type, metadata FROM steps WHERE ' + STEP_USAGE_WHERE).all().map(row => {
+            if (row.step_type === 23) withheld.add(stepFingerprint(row.metadata));
+            return row.metadata;
+          }));
+      } catch (error) {
+        files.delete(path);
+        skip(error instanceof PreviewError ? error.message : '会话库不可读或结构不兼容');
+        return [];
+      }
     },
   };
   const scan = await scanLocalUsage({ roots, reader });
-  if (!scan.complete || !scan.scannedDbs) throw new Error('incomplete scan');
+  if (roots.length && !scan.complete) throw new PreviewError('扫描或步骤解析不完整');
+  const reasons = [...skipped].map(([reason, count]) => reason + ' × ' + count).join('，');
+  if (files.size === 1 && reasons) throw new PreviewError('无安全可读会话库，' + reasons);
   for (const [path, stamp] of files) {
-    if (closedFile(path) !== stamp) throw new Error('database changed');
+    if (closedFile(path) !== stamp) throw new PreviewError('读取期间数据库发生变化');
   }
 
+  // The scanner elects one copy of fork history. A digest claimed by different
+  // accounts must not inherit whichever session happened to be visited first.
+  function claim(session, ts) {
+    const matches = windows.get(session)?.filter(w => w.start <= ts && ts <= w.end);
+    if (!matches?.length) return undefined;
+    return matches.length === 1 ? matches[0].key : null;
+  }
+  const claims = new Map();
+  for (const record of Object.values(scan.nextCache)) {
+    record.entries.forEach((entry, index) => {
+      const key = claim(record.session, entry.ts);
+      if (key === undefined) return;
+      const fp = record.fingerprints[index];
+      if (claims.has(fp) && claims.get(fp) !== key) withheld.add(fp);
+      claims.set(fp, key);
+    });
+  }
   const totals = { p: 0, '?': 0 };
-  for (const label of Object.values(accounts)) if (group.test(label)) totals[label] = 0;
-  scan.visitCountedSteps((entry, session, file, fingerprint) => {
-    const matches = compact.has(fingerprint) ? [] :
-      windows.get(session)?.filter(w => w.start <= entry.ts && entry.ts <= w.end);
-    const label = matches?.length === 1 ? matches[0].label : '?';
+  for (const label of Object.values(accounts)) totals[label] = 0;
+  scan.visitCountedSteps((entry, session, _file, fingerprint) => {
+    const key = withheld.has(fingerprint) ? null : claim(session, entry.ts);
+    const label = accounts[key] || '?';
     totals[label] += entry.input + entry.output + entry.cacheRead;
   });
-  return totals;
+  return { totals, reasons, empty: files.size === 1 };
 }
 
 export async function runOrcaPreview(args) {
@@ -170,10 +218,21 @@ export async function runOrcaPreview(args) {
     throw new Error('请先运行 agy-family orca-preview --map。');
   }
 
-  let totals;
-  try { totals = await estimate(profile, scope, accounts); }
-  catch { throw new Error('无法安全预览。请完全退出 Orca 后重试，并确认有兼容 v1.4.312 的本机会话库且无 WAL 旁文件。'); }
+  // Early Node 22 builds cannot open immutable URIs. Never fall back to a writable WAL index.
+  try {
+    const { DatabaseSync } = loadSqliteSync();
+    new DatabaseSync('file::memory:?immutable=1', { readOnly: true }).close();
+  } catch { throw new Error('当前 Node 不支持 SQLite URI，请升级到支持的版本后再预览。'); }
+  let result;
+  try { result = await estimate(profile, scope, accounts); }
+  catch (error) {
+    const reason = error instanceof PreviewError ? error.message : '域库或目录不可读、字段缺失或记录损坏';
+    throw new Error('无法安全预览：' + reason + '。请完全退出 Orca 并核对兼容性，请勿删除旁文件。');
+  }
+  const { totals, reasons, empty } = result;
   console.log('Orca 本机估算（Token，仅本机标准槽位，未上传）');
+  if (empty) console.log('没有会话库。');
+  if (reasons) console.log('结果不完整，已跳过：' + reasons + '。跳过的用量不计入未知，请勿删除旁文件。');
   for (const [label, value] of Object.entries(totals)) {
     console.log((label === 'p' ? '个人排除' : label === '?' ? '未知' : '家庭 ' + label) + '：' + value);
   }

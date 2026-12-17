@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -11,6 +12,16 @@ import { makeStepMetadata } from './fixtures/usage.mjs';
 const hash = value => createHash('sha256').update(value).digest('hex');
 const hour = Date.UTC(2026, 11, 17, 4);
 const mapping = '1 saved-U\n2 saved-B\np saved-P\n\n';
+
+// Some early node:sqlite builds interpret a URI as a literal filename.
+const supportsUri = (() => {
+  try {
+    const db = new DatabaseSync('file::memory:?immutable=1', { readOnly: true });
+    db.close();
+    return true;
+  } catch { return false; }
+})();
+const previewTest = supportsUri ? test : test.skip;
 
 // Compare every file, including SQLite sidecars and pre-existing sync state.
 function snapshot(home) {
@@ -38,18 +49,27 @@ function fixture(t) {
     child.spawn = child.exec = child.spawnSync = child.execFileSync = child.execSync = block;
     const fs = require('node:fs'), read = fs.readFileSync;
     fs.readFileSync = (p, ...a) => /oauth-token|acp_token|client\\.json|settings\\.json/.test(String(p)) ? block() : read(p, ...a);
+    // Reject sensitive values even when a caller would suppress them at display time.
+    const { StatementSync } = require('node:sqlite');
+    const all = StatementSync.prototype.all;
+    StatementSync.prototype.all = function (...args) {
+      const rows = all.apply(this, args);
+      if (/private-marker|private-profile|turnLifecycle|GEMINI_HOME/.test(JSON.stringify(rows))) block();
+      return rows;
+    };
     require('node:module').syncBuiltinESMExports();
   `);
   function run(args = [], input = '', ok = true) {
     const before = snapshot(home);
-    const result = spawnSync(process.execPath, ['--require', guard, 'packages/cli/bin/agy-family.mjs', 'orca-preview', ...args], {
-      input, encoding: 'utf8', env: { HOME: home, USERPROFILE: home, ORCA_USER_DATA_PATH: profile },
+    const cli = fileURLToPath(new URL('../packages/cli/bin/agy-family.mjs', import.meta.url));
+    const result = spawnSync(process.execPath, ['--require', guard, cli, 'orca-preview', ...args], {
+      input, cwd: home, encoding: 'utf8', env: { HOME: home, USERPROFILE: home, ORCA_USER_DATA_PATH: profile },
     });
     const output = result.stdout + result.stderr;
     assert.equal(result.status, ok ? 0 : 1, output);
     assert.doesNotMatch(output, /private-marker|private-profile|saved-|@|session-one|conversation\.db/);
     if (!args.length || !ok) assert.deepEqual(snapshot(home), before);
-    return output;
+    return ok ? result.stdout : output;
   }
 
   const journal = join(profile, 'agent-session-domain.db');
@@ -78,8 +98,9 @@ function fixture(t) {
     let index = 0;
     function turn(at, account, end = at + 800) {
       const turnId = 'turn-' + ++index;
-      const proof = account && JSON.stringify({ accountId: 'saved-' + account, route: 'managed', fence: index });
-      const payload = JSON.stringify({ body: { kind: 'turn', turnId, startedAt: hour + at, completedAt: hour + end } });
+      const proof = account && JSON.stringify({ accountId: 'saved-' + account, route: 'managed', fence: index,
+        accountHome: { variable: 'GEMINI_HOME', path: '/private-marker' } });
+      const payload = JSON.stringify({ body: { kind: 'turn', turnId, state: 'completed', startedAt: hour + at, completedAt: hour + end } });
       sql(journal, "INSERT INTO journal_items VALUES(?, 'current', ?, ?, 1, 0, 0, 1, 'turn', 'completed', ?, NULL, ?, ?, ?)",
         id, turnId, turnId, index, proof, payload, hour + end);
     }
@@ -92,7 +113,17 @@ function fixture(t) {
   return { home, config, profile, journal, sql, run, session };
 }
 
-test('Orca preview maps locally once, recovers A/P/A on incremental and cold reads, and never syncs', t => {
+test('Orca preview rejects system IDs and requires immutable URI support', t => {
+  const { run, session } = fixture(t);
+  session();
+  assert.match(run(['--map'], '1 system\n\n', false), /--agent antigravity/);
+  if (!supportsUri) {
+    run(['--map'], mapping);
+    assert.match(run([], '', false), /SQLite URI/);
+  }
+});
+
+previewTest('Orca preview maps locally once, recovers A/P/A on incremental and cold reads, and never syncs', t => {
   const { run, session, config } = fixture(t);
   const s = session();
   run(['--map'], mapping);
@@ -111,7 +142,7 @@ test('Orca preview maps locally once, recovers A/P/A on incremental and cold rea
   assert.equal(run(), cold);
 });
 
-test('Orca preview separates gaps from invisible account changes and rejects stale or unproven turns', t => {
+previewTest('Orca preview separates gaps from invisible account changes and rejects stale or unproven turns', t => {
   const { run, session, journal, sql } = fixture(t);
   const s = session();
   s.turn(100, 'U'); s.step(500, 7); s.step(1500, 2); s.turn(2100, 'U'); s.step(2500, 3);
@@ -127,7 +158,7 @@ test('Orca preview separates gaps from invisible account changes and rejects sta
   assert.match(run(), /家庭 1：0[\s\S]*未知：12/);
 });
 
-test('Orca preview isolates hosts, native IDs and concurrent families without leaking personal IDs', t => {
+previewTest('Orca preview isolates hosts, native IDs and concurrent families without leaking personal IDs', t => {
   const { session, run } = fixture(t);
   run(['--map'], mapping);
   const a = session();
@@ -145,7 +176,7 @@ test('Orca preview isolates hosts, native IDs and concurrent families without le
   assert.match(run(), /家庭 1：7[\s\S]*家庭 2：4[\s\S]*个人排除：0[\s\S]*未知：7/);
 });
 
-test('Orca preview withholds compression, retains late timestamps, and counts copied history only once', t => {
+previewTest('Orca preview withholds compression, retains late timestamps, and counts copied history only once', t => {
   const { session, run } = fixture(t);
   run(['--map'], mapping);
   const s = session();
@@ -162,7 +193,7 @@ test('Orca preview withholds compression, retains late timestamps, and counts co
   assert.equal(run(), result);
 });
 
-test('Orca preview never touches live WAL/SHM or recreates sidecars after a clean shutdown', t => {
+previewTest('Orca preview never touches live WAL/SHM or recreates sidecars after a clean shutdown', t => {
   const { session, run, journal } = fixture(t);
   const s = session();
   s.turn(100, 'U'); s.step(500, 7);
@@ -177,7 +208,7 @@ test('Orca preview never touches live WAL/SHM or recreates sidecars after a clea
   }
 });
 
-test('Orca preview fails closed on a changed schema and masks paths and malformed JSON', t => {
+previewTest('Orca preview fails closed on a changed schema and masks paths and malformed JSON', t => {
   const { session, run, sql, journal } = fixture(t);
   const s = session();
   s.turn(100, 'U'); s.step(500, 7);
@@ -190,7 +221,7 @@ test('Orca preview fails closed on a changed schema and masks paths and malforme
   assert.match(run([], '', false), /无法安全预览/);
 });
 
-test('Orca preview keeps an unrecognized account, route or session version out of family estimates', t => {
+previewTest('Orca preview keeps an unrecognized account, route or session version out of family estimates', t => {
   const { session, run, journal, sql, profile } = fixture(t);
   const s = session();
   s.turn(100, 'X'); s.step(500, 7);
@@ -205,4 +236,86 @@ test('Orca preview keeps an unrecognized account, route or session version out o
   renameSync(profile, profile + '-old');
   mkdirSync(profile);
   assert.match(run([], '', false), /--map/);
+});
+
+previewTest('legacy or hidden turns can veto an estimate but cannot claim a step', t => {
+  const { session, run, journal, sql } = fixture(t);
+  const s = session();
+  s.turn(100, 'U'); s.step(500, 7); s.turn(200, 'P', 700);
+  run(['--map'], mapping);
+  sql(journal, "UPDATE journal_items SET hidden=1 WHERE turn_id='turn-2'");
+  assert.match(run(), /未知：7/);
+  sql(journal, `UPDATE journal_items SET hidden=0, kind='status',
+    payload_json=json_object('body',json_object('kind','status','text','private-marker',
+      'turnLifecycle',json_remove(json_extract(payload_json,'$.body'),'$.kind'))) WHERE turn_id='turn-2'`);
+  assert.match(run(), /未知：7/);
+  sql(journal, "DELETE FROM journal_items WHERE turn_id='turn-1'");
+  assert.match(run(), /未知：7/);
+});
+
+previewTest('only consistent, proven ACP launches can receive estimates', t => {
+  const { session, run, journal, sql } = fixture(t);
+  const s = session();
+  run(['--map'], mapping);
+  const mutations = [
+    "payload_json=json_set(payload_json,'$.body.state','running')",
+    "payload_json=json_set(payload_json,'$.body.turnId','other')",
+    "payload_json=json_remove(payload_json,'$.body.completedAt')",
+    "launch_account_json=json_remove(launch_account_json,'$.accountHome')",
+    "launch_account_json=json_set(launch_account_json,'$.accountHome.path',1)",
+  ];
+  for (const [i, mutation] of mutations.entries()) {
+    s.turn(1000 * i + 100, 'U'); s.step(1000 * i + 500, 1);
+    sql(journal, "UPDATE journal_items SET " + mutation + " WHERE turn_id=?", 'turn-' + (i + 1));
+  }
+  assert.match(run(), /未知：5/);
+  s.turn(6000, 'U'); s.step(6200, 2);
+  sql(journal, "UPDATE agent_session_records SET record_json=json_remove(record_json,'$.providerHandleChain[0].handle.transport')");
+  assert.match(run(), /未知：7/);
+});
+
+previewTest('unclosed turns veto later overlap only, zero duration is local, absent starts remain unsafe', t => {
+  const { session, run, journal, sql } = fixture(t);
+  const s = session();
+  run(['--map'], mapping);
+  s.turn(100, 'U'); s.step(500, 7);
+  s.turn(1000, 'P', 1000); s.step(1000, 1);
+  s.turn(2000, 'P'); s.turn(3100, 'U'); s.step(3300, 3);
+  assert.match(run(), /家庭 1：10[\s\S]*未知：1/);
+  sql(journal, `UPDATE journal_items SET lifecycle_state='interrupted',turn_completed_at=NULL,
+    payload_json=json_set(payload_json,'$.body.state','interrupted','$.body.completedAt',NULL) WHERE turn_id='turn-3'`);
+  assert.match(run(), /家庭 1：7[\s\S]*未知：4/);
+  sql(journal, "UPDATE journal_items SET payload_json=json_remove(payload_json,'$.body.startedAt') WHERE turn_id='turn-3'");
+  assert.match(run(), /未知：11/);
+});
+
+previewTest('identical blobs from different accounts cannot be attributed by parent ordering', t => {
+  const { session, run } = fixture(t);
+  run(['--map'], mapping);
+  const a = session(), p = session('personal');
+  a.turn(100, 'U'); a.step(500, 7);
+  p.turn(100, 'P'); p.step(500, 7);
+  assert.match(run(), /家庭 1：0[\s\S]*个人排除：0[\s\S]*未知：7/);
+});
+
+previewTest('Orca preview reports empty and partial stores without losing independent safe sessions', t => {
+  const { session, run, journal, sql, home, profile } = fixture(t);
+  run(['--map'], mapping);
+  mkdirSync(join(profile, 'agy-sessions'));
+  assert.match(run(), /没有会话库/);
+  const good = session();
+  good.turn(100, 'U'); good.step(500, 7);
+  const bad = session('other-provider');
+  bad.turn(100, 'P'); bad.step(600, 2);
+  sql(journal, "UPDATE agent_session_records SET record_json='{bad' WHERE session_id='other-provider'");
+  assert.match(run(), /家庭 1：7[\s\S]*未知：2/);
+  sql(journal, "UPDATE agent_session_records SET record_json='{\"provider\":\"codex\"}' WHERE session_id='other-provider'");
+  sql(journal, "UPDATE journal_items SET launch_account_json='{bad' WHERE session_id='other-provider'");
+  assert.match(run(), /家庭 1：7[\s\S]*未知：2/);
+  writeFileSync(bad.file + '-wal', '');
+  linkSync(session('hard-linked').file, join(home, 'link.db'));
+  sql(session('stray').file, 'DROP TABLE steps');
+  const result = run();
+  assert.match(result, /家庭 1：7/);
+  for (const reason of ['不完整', 'WAL', '链接', '结构']) assert.ok(result.includes(reason), result);
 });

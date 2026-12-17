@@ -126,10 +126,12 @@ agy-family join "agyfam://join?d=..."
 
 #### 在本机估算 Orca 多账号用量
 
-1. 在本机用 `orca account list` 核对已保存的 Antigravity 账号 ID。运行 `agy-family orca-preview --map`，逐行输入家庭编号（1–6）或个人标记 `p`，空格后粘贴对应 ID。例如 `1 saved-A`、`p saved-P`。空行保存，重新配置会替换本机此 Orca 配置的映射。不要输入邮箱或凭据。
-2. 完全退出 Orca，在外部终端运行 `agy-family orca-preview`。命令汇总本机标准槽位内可读的历史 Token，分列家庭、个人排除和未知。发现 WAL 等旁文件时会停止，请勿手动删除数据库文件。
+1. 在本机用 `orca account list --agent antigravity` 核对已保存的账号 ID。运行 `agy-family orca-preview --map`，逐行输入家庭编号（1–6）或个人标记 `p`，空格后粘贴对应 ID。例如 `1 saved-A`、`p saved-P`。空行保存并替换此配置的映射。请勿输入 `system`、邮箱或凭据。
+2. 完全退出 Orca，在外部终端运行 `agy-family orca-preview`。命令汇总本机标准槽位内可读的历史 Token，分列家庭、个人排除和未知。需要支持 SQLite URI 的 Node，已验证 22.23.4 和 24.22.2，22.13.0 无法预览。
 
-预览依赖 Orca v1.4.312 的内部字段，按已完成根轮次的启动账号和唯一时间窗估算。远程、WSL、缺失、重叠、压缩或未映射的记录无法归属。隐式切号、时钟偏移与迟到记录可能造成误差。仅在 `~/.config/agy-family/orca-preview-*.json` 保存本机映射摘要及分组，不读取凭据或对话正文，不上传，也不影响现有同步或信任设置。混用个人账号时请保持 `trust-hosted` 关闭。
+预览依赖 Orca v1.4.312 的内部字段，按已完成根轮次的启动账号和唯一时间窗估算。远程、WSL、隐藏、旧格式、缺失、重叠、压缩或未映射的记录无法归属。跨库相同步骤可能合并，账号冲突时计入未知。隐式切号、时钟偏移与迟到记录可能造成误差。
+
+域库有 WAL 等旁文件时预览会停止。个别会话库有旁文件、链接或结构不兼容时会跳过并提示结果不完整，跳过量不计入未知。请勿手动删除旁文件。仅在 `~/.config/agy-family/orca-preview-*.json` 保存映射摘要及分组，不读取凭据或对话正文，不上传，也不影响同步或信任设置。混用个人账号时请保持 `trust-hosted` 关闭。
 
 #### 分叉后历史用量暴涨怎么办
 

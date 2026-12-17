@@ -324,7 +324,7 @@ previewTest('Orca preview reports empty and partial stores without losing indepe
   assert.match(run(), /家庭 1：7[\s\S]*未知：2/);
   writeFileSync(bad.file + '-wal', '');
   linkSync(session('hard-linked').file, join(home, 'link.db'));
-  sql(session('stray').file, 'DROP TABLE steps');
+  sql(session('stray-db').file, 'DROP TABLE steps');
   const result = run();
   assert.match(result, /家庭 1：7/);
   for (const reason of ['不完整', 'WAL', '链接', '结构']) assert.ok(result.includes(reason), result);
@@ -392,4 +392,37 @@ previewTest('Orca preview does not coerce string timestamps or textual step type
   sql(s.file, 'DROP TABLE steps; ALTER TABLE old RENAME TO steps');
   s.step(550, 2, 15, 6); s.step(580, 3, 15, 7);
   assert.match(run(), /家庭 1：7[\s\S]*未知：5/);
+});
+
+for (const badFile of [0, 1]) {
+  for (const badRow of [0, 1]) {
+    previewTest(`invalid metadata aborts estimates (file ${badFile + 1}, row ${badRow + 1})`, t => {
+      const { session, profile, run, sql } = fixture(t);
+      run(['--map'], mapping);
+      // Assign roles in the actual slot discovery order, independent of file creation order.
+      const slots = new Map(['session-a', 'session-b'].map(id => [hash(id).slice(0, 32), session(id)]));
+      const ordered = readdirSync(join(profile, 'agy-sessions'), { withFileTypes: true }).map(d => slots.get(d.name));
+      const family = ordered[1 - badFile], personal = ordered[badFile];
+      family.turn(100, 'U'); family.step(500, 7);
+      personal.turn(100, 'P');
+      const corrupt = () => sql(personal.file, "INSERT INTO steps VALUES(15,6,42,'private-marker')");
+      if (badRow === 0) corrupt();
+      personal.step(500, 7, 15, 6);
+      if (badRow === 1) corrupt();
+      const result = run([], '', false);
+      assert.match(result, /步骤解析不完整/);
+      assert.doesNotMatch(result, /家庭 1：|未知：|已跳过/);
+    });
+  }
+}
+
+previewTest('short session IDs cannot claim steps, and malformed protobuf blocks the preview', t => {
+  const { session, run, sql } = fixture(t);
+  run(['--map'], mapping);
+  const short = session('shortId'), valid = session('valid-id');
+  short.turn(100, 'U'); short.step(500, 7);
+  valid.turn(100, 'U'); valid.step(510, 3);
+  assert.match(run(), /家庭 1：3[\s\S]*未知：7/);
+  sql(valid.file, "INSERT INTO steps VALUES(15,3,x'80','private-marker')");
+  assert.match(run([], '', false), /步骤解析不完整/);
 });

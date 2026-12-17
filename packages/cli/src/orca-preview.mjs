@@ -51,17 +51,20 @@ function closedFile(path) {
 }
 
 function readClosed(path, files, tables, read) {
-  files.set(path, closedFile(path));
+  const stamp = closedFile(path);
   const { DatabaseSync } = loadSqliteSync();
   const db = new DatabaseSync(pathToFileURL(path).href + '?immutable=1', { readOnly: true });
+  let result;
   try {
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON');
     const schema = db.prepare('PRAGMA main.table_list').all();
     if (!tables.every(name => schema.some(t => t.name === name && t.type === 'table'))) {
       throw new PreviewError('表结构不兼容');
     }
-    return read(db);
+    result = read(db);
   } finally { db.close(); }
+  files.set(path, stamp);
+  return result;
 }
 
 // Orca v1.4.312 internal schema. Project scalars for root turns only, never the
@@ -102,7 +105,7 @@ function turnWindows(db, scope) {
     JOIN journal_items j ON j.session_id=r.session_id AND j.epoch=c.epoch
     WHERE CASE WHEN json_valid(record_json) THEN json_extract(record_json,'$.schemaVersion')=2
       AND json_extract(record_json,'$.provider')='antigravity'
-      AND typeof(r.session_id)='text' AND length(r.session_id) BETWEEN 1 AND 128
+      AND typeof(r.session_id)='text' AND length(r.session_id) BETWEEN 8 AND 128
       AND r.session_id NOT GLOB '*[^A-Za-z0-9_-]*'
       AND instr(r.session_id,char(0))=0 AND json_type(record_json,'$.sessionId')='text'
       AND json_extract(record_json,'$.sessionId')=r.session_id
@@ -166,20 +169,27 @@ async function estimate(profile, scope, accounts) {
   const reader = {
     name: 'orca-preview',
     readStepMetadata(path) {
-      // Drop the whole file before fork reconciliation. Never read a stale main file past WAL.
+      // Only store access and schema failures are local skips.
+      let rows;
       try {
-        return readClosed(path, files, ['steps'], db =>
-          db.prepare('SELECT step_type, status, metadata FROM steps WHERE ' + STEP_USAGE_WHERE).all().map(row => {
-            // SQLite affinity may admit text values. Only completed model calls (including
-            // retained history after compaction) are eligible for a preview estimate.
-            if (row.step_type !== 15 || (row.status !== 3 && row.status !== 5)) withheld.add(stepFingerprint(row.metadata));
-            return row.metadata;
-          }));
+        rows = readClosed(path, files, ['steps'], db => db.prepare(
+          "SELECT step_type, status, CASE WHEN typeof(metadata)='blob' THEN metadata END AS metadata FROM steps WHERE " +
+          STEP_USAGE_WHERE,
+        ).all());
       } catch (error) {
-        files.delete(path);
         skip(error instanceof PreviewError ? error.message : '会话库不可读或结构不兼容');
         return [];
       }
+
+      // Bad data must invalidate the scan. Publish no fingerprints until every row is usable.
+      const excluded = [];
+      const blobs = rows.map(({ step_type, status, metadata }) => {
+        if (!metadata?.byteLength) throw new PreviewError('步骤元数据损坏');
+        if (step_type !== 15 || (status !== 3 && status !== 5)) excluded.push(stepFingerprint(metadata));
+        return metadata;
+      });
+      for (const fingerprint of excluded) withheld.add(fingerprint);
+      return blobs;
     },
   };
   const scan = await scanLocalUsage({

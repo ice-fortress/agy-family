@@ -131,7 +131,7 @@ Usage syncs automatically after each turn, and you can use zero-token `/family` 
 
 The estimate relies on Orca v1.4.312 internals and matches a step to a single completed root turn and its launch account. Remote, WSL, hidden, legacy, missing, overlapping, cancelled, failed, compacting and unmapped activity cannot be attributed. Identical steps across stores may merge. Conflicting accounts count as unknown. Silent switches, clock drift and late events can skew results.
 
-The preview stops if the domain database has SQLite sidecars or every candidate database is unreadable. Individual conversation databases with sidecars, links, migration markers or incompatible tables are skipped and the result is marked incomplete. Skipped usage is excluded from the unknown total. Copies in skipped databases may have conflicting account assignments. Never delete sidecars or migration markers to force a read.
+The preview stops if the domain database has SQLite sidecars, every candidate database is unreadable, or step metadata cannot be parsed. Individual conversation databases with sidecars, links, migration markers or incompatible tables are skipped and the result is marked incomplete. Skipped usage is excluded from the unknown total. Copies in skipped databases may have conflicting account assignments. Never delete sidecars or migration markers to force a read.
 
 Only mapping hashes and groups are saved in `~/.config/agy-family/orca-preview-*.json`. The preview reads no credentials or conversation text, uploads nothing and leaves sync and trust settings unchanged. Keep `trust-hosted` off for mixed accounts.
 

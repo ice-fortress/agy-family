@@ -212,6 +212,7 @@ Join a Family Group (Member — supports multiple bound family groups on one dev
                                                 Sync usage and cached quota. --refresh-quota requests a verified live reading once
   agy-family trust-hosted [on|off|status] [--group <name|index>]
                                                 Opt in/out of unverified hosted stores (Orca/T3/ACP) under bound-account mode (enable only if Orca uses your family account exclusively)
+  agy-family orca-preview [--map]               Estimate local Orca usage by saved account after quitting Orca. Never syncs
   agy-family status [--period today|7d|cycle|30d] [--group <name|index>] [--url <url>] [--view-key <key>]
                                                 View your quota progress and family leaderboard
   agy-family audit [group]                      Inspect the exact last transmitted JSON payload
@@ -850,6 +851,12 @@ async function bindMasterAccountLocally({
 async function main() {
   const args = process.argv.slice(2);
   const cmd = args[0] || 'help';
+
+  // A local preview must never wake a pending sync or probe a signed-in account.
+  if (cmd === 'orca-preview') {
+    const { runOrcaPreview } = await import('../src/orca-preview.mjs');
+    return runOrcaPreview(args.slice(1));
+  }
 
   // Keep the preview alias. Signing in is local and independent of any board.
   if (cmd === 'login' || cmd === 'logout') return runQuotaAuthCommand(cmd, args.slice(1));

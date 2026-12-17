@@ -124,6 +124,13 @@ Usage syncs automatically after each turn, and you can use zero-token `/family` 
 
 > **Members bound to a Google account (Orca)**: Because Orca conversation databases do not record per-step account ownership and do not trigger CLI Stop hooks, bound-account mode **skips Orca usage by default** (even when a local OAuth token file matches your family email) so personal-account usage cannot mix in after mid-session switches. If you use Orca on a device **exclusively with your family account**, you can explicitly opt in via `agy-family trust-hosted on` (or one-shot `agy-family sync --trust-hosted`). Turning it off (`agy-family trust-hosted off`) clears queued Orca retries and replay baselines on the next sync while keeping already-stored history intact (`v0.7.12+` servers automatically perform a one-time odometer re-baseline on upgrade so default exclusion does not trigger false DB-deletion alerts). Other sources and unbound members are unaffected.
 
+#### Estimate Orca usage locally across accounts
+
+1. Check saved Antigravity IDs with `orca account list` on this host. Run `agy-family orca-preview --map` and enter one family number (1–6) or `p` for personal, a space and the ID per line, such as `1 saved-A` or `p saved-P`. A blank line saves and replaces the mapping for this Orca profile. Never enter emails or credentials.
+2. Quit Orca completely and run `agy-family orca-preview` in an external terminal. It totals readable token history in standard local slots by family, excluded personal usage and unknown usage. The command stops if WAL or other SQLite sidecars are present. Never delete database files to force a read.
+
+The estimate relies on Orca v1.4.312 internals and matches a step to a single completed root turn and its launch account. Remote, WSL, missing, overlapping, compacting and unmapped activity cannot be attributed. Silent switches, clock drift and late events can skew results. Only mapping hashes and groups are saved in `~/.config/agy-family/orca-preview-*.json`. The preview reads no credentials or conversation text, uploads nothing and leaves sync and trust settings unchanged. Keep `trust-hosted` off for mixed accounts.
+
 #### Usage jumped after forking a conversation
 
 Desktop, standalone IDE and CLI each count shared history once and keep the turns added in every branch. Step fingerprints stay on the device.

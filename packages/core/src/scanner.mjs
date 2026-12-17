@@ -20,8 +20,19 @@ export const SCAN_CACHE_VERSION = 8;
 // Antigravity transitions older completed turns from status=3 -> status=5 during automatic context
 // compaction while keeping their exact billed usage metadata intact; excluding status=5 both drops
 // historical usage and causes false bucket-rollback / odometer-shrink alarms.
-const STEP_USAGE_SQL =
-  'SELECT metadata FROM steps WHERE step_type IN (15, 23) AND status IN (3, 5, 6, 7) AND metadata IS NOT NULL';
+export const STEP_USAGE_WHERE = 'step_type IN (15, 23) AND status IN (3, 5, 6, 7) AND metadata IS NOT NULL';
+const STEP_USAGE_SQL = 'SELECT metadata FROM steps WHERE ' + STEP_USAGE_WHERE;
+
+export function stepFingerprint(blob) {
+  return createHash('sha256').update(blob).digest('base64url').slice(0, 22);
+}
+
+export function orcaDataDir(home, platform, env) {
+  if (env.ORCA_USER_DATA_PATH) return env.ORCA_USER_DATA_PATH;
+  if (platform === 'darwin') return join(home, 'Library', 'Application Support', 'orca');
+  if (platform === 'win32' && env.APPDATA) return join(env.APPDATA, 'orca');
+  if (platform === 'linux') return join(env.XDG_CONFIG_HOME || join(home, '.config'), 'orca');
+}
 
 export function defaultConversationRoots(home = homedir(), {
   platform = process.platform, env = home === homedir() ? process.env : {}, onDiscoveryError = () => {},
@@ -45,12 +56,7 @@ export function defaultConversationRoots(home = homedir(), {
     }
   }
 
-  let orcaDir = env.ORCA_USER_DATA_PATH;
-  if (!orcaDir) {
-    if (platform === 'darwin') orcaDir = join(home, 'Library', 'Application Support', 'orca');
-    if (platform === 'win32' && env.APPDATA) orcaDir = join(env.APPDATA, 'orca');
-    if (platform === 'linux') orcaDir = join(env.XDG_CONFIG_HOME || join(home, '.config'), 'orca');
-  }
+  const orcaDir = orcaDataDir(home, platform, env);
   if (orcaDir) {
     addSlots('orca', join(orcaDir, 'agy-sessions'), [], /^[a-f0-9]{32}$/);
     // Orca stages per-chat slots under GEMINI_HOME/sessions when Windows drives differ.
@@ -632,7 +638,7 @@ export async function scanLocalUsage({
           const parsed = parseStepUsageMetadata(blob, { source: fileSource, onUnreadable: () => { readOk = false; complete = false; } });
           if (parsed) {
             dbEntries.push(parsed);
-            fingerprints.push(createHash('sha256').update(blob).digest('base64url').slice(0, 22));
+            fingerprints.push(stepFingerprint(blob));
           }
         }
       } catch {

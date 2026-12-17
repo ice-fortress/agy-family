@@ -124,6 +124,13 @@ agy-family join "agyfam://join?d=..."
 
 > **已绑定 Google 账号的成员（Orca 说明）**：由于 Orca 的会话库不记录逐条步骤的历史账号归属且不触发 CLI Stop 钩子，绑定模式下**默认跳过 Orca 用量**（即使目录里存在本地 OAuth 凭据文件，也不会自动放行），以防同会话切换个人号时混报。若你在这台设备上**仅用家庭账号**使用 Orca，可显式运行 `agy-family trust-hosted on`（或单次 `agy-family sync --trust-hosted`）计入；随时可运行 `agy-family trust-hosted off` 关闭，下次同步会自动清理遗留的未发送 Orca 重试/重放记录（已入库的历史统计保留，且 `v0.7.12+` 升级切换默认排除时服务端自动一次性平滑重设基线，不误报删库）。其他来源与未绑定成员不受影响。
 
+#### 在本机估算 Orca 多账号用量
+
+1. 在本机用 `orca account list` 核对已保存的 Antigravity 账号 ID。运行 `agy-family orca-preview --map`，逐行输入家庭编号（1–6）或个人标记 `p`，空格后粘贴对应 ID。例如 `1 saved-A`、`p saved-P`。空行保存，重新配置会替换本机此 Orca 配置的映射。不要输入邮箱或凭据。
+2. 完全退出 Orca，在外部终端运行 `agy-family orca-preview`。命令汇总本机标准槽位内可读的历史 Token，分列家庭、个人排除和未知。发现 WAL 等旁文件时会停止，请勿手动删除数据库文件。
+
+预览依赖 Orca v1.4.312 的内部字段，按已完成根轮次的启动账号和唯一时间窗估算。远程、WSL、缺失、重叠、压缩或未映射的记录无法归属。隐式切号、时钟偏移与迟到记录可能造成误差。仅在 `~/.config/agy-family/orca-preview-*.json` 保存本机映射摘要及分组，不读取凭据或对话正文，不上传，也不影响现有同步或信任设置。混用个人账号时请保持 `trust-hosted` 关闭。
+
 #### 分叉后历史用量暴涨怎么办
 
 桌面版、独立 IDE 和 CLI 分别在本机识别分叉。复制的历史步骤只计一次，分叉后新增的步骤正常计入。步骤指纹留在本机。

@@ -129,9 +129,11 @@ Usage syncs automatically after each turn, and you can use zero-token `/family` 
 1. Check saved IDs with `orca account list --agent antigravity` on this host. Run `agy-family orca-preview --map` and enter one family number (1–6) or `p` for personal, a space and the ID per line, such as `1 saved-A` or `p saved-P`. A blank line replaces the mapping for this Orca profile. Never enter `system`, emails or credentials.
 2. Quit Orca completely and run `agy-family orca-preview` in an external terminal. It totals readable token history in standard local slots by family, excluded personal usage and unknown usage. The preview requires SQLite URI support in Node. Versions 22.23.4 and 24.22.2 worked in tests. Version 22.13.0 cannot preview.
 
-The estimate relies on Orca v1.4.312 internals and matches a step to a single completed root turn and its launch account. Remote, WSL, hidden, legacy, missing, overlapping, compacting and unmapped activity cannot be attributed. Identical steps across stores may merge. Conflicting accounts count as unknown. Silent switches, clock drift and late events can skew results.
+The estimate relies on Orca v1.4.312 internals and matches a step to a single completed root turn and its launch account. Remote, WSL, hidden, legacy, missing, overlapping, cancelled, failed, compacting and unmapped activity cannot be attributed. Identical steps across stores may merge. Conflicting accounts count as unknown. Silent switches, clock drift and late events can skew results.
 
-WAL or other SQLite sidecars on the domain database stop the preview. Individual conversation databases with sidecars, links or incompatible tables are skipped and the result is marked incomplete. Skipped usage is excluded from the unknown total. Never delete sidecars to force a read. Only mapping hashes and groups are saved in `~/.config/agy-family/orca-preview-*.json`. The preview reads no credentials or conversation text, uploads nothing and leaves sync and trust settings unchanged. Keep `trust-hosted` off for mixed accounts.
+The preview stops if the domain database has SQLite sidecars or every candidate database is unreadable. Individual conversation databases with sidecars, links, migration markers or incompatible tables are skipped and the result is marked incomplete. Skipped usage is excluded from the unknown total. Copies in skipped databases may have conflicting account assignments. Never delete sidecars or migration markers to force a read.
+
+Only mapping hashes and groups are saved in `~/.config/agy-family/orca-preview-*.json`. The preview reads no credentials or conversation text, uploads nothing and leaves sync and trust settings unchanged. Keep `trust-hosted` off for mixed accounts.
 
 #### Usage jumped after forking a conversation
 

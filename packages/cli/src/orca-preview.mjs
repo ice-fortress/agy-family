@@ -43,6 +43,7 @@ class PreviewError extends Error {}
 function closedFile(path) {
   const st = lstatSync(path, { bigint: true });
   if (!st.isFile() || st.nlink !== 1n) throw new PreviewError('非普通文件或链接');
+  if (lstatSync(path + '.migrating', { throwIfNoEntry: false })) throw new PreviewError('迁移中');
   if (['-wal', '-shm', '-journal'].some(suffix => lstatSync(path + suffix, { throwIfNoEntry: false }))) {
     throw new PreviewError('有 WAL、SHM 或回滚日志旁文件');
   }
@@ -65,7 +66,8 @@ function readClosed(path, files, tables, read) {
 
 // Orca v1.4.312 internal schema. Project scalars for root turns only, never the
 // transcript, current login, account home or raw JSON. A resumed handle must still
-// identify one conversation. Keep unmapped windows in the overlap check.
+// identify one conversation. Reject NULs in SQL before older node:sqlite builds
+// truncate returned strings. Keep unmapped windows in the overlap check.
 function turnWindows(db, scope) {
   if (db.prepare('PRAGMA user_version').get().user_version !== 2) throw new PreviewError('域库版本不兼容');
   const rows = db.prepare(`
@@ -75,14 +77,19 @@ function turnWindows(db, scope) {
         THEN json_extract(payload_json,'$.body.turnLifecycle.startedAt')
         WHEN kind='turn' AND json_type(payload_json,'$.body.startedAt') IN ('integer','real')
         THEN json_extract(payload_json,'$.body.startedAt') END AS start,
-      CASE WHEN json_extract(payload_json, CASE kind WHEN 'status' THEN '$.body.turnLifecycle.completedAt'
+      CASE WHEN json_type(payload_json, CASE kind WHEN 'status' THEN '$.body.turnLifecycle.completedAt'
+        ELSE '$.body.completedAt' END) IN ('integer','real')
+        AND json_extract(payload_json, CASE kind WHEN 'status' THEN '$.body.turnLifecycle.completedAt'
         ELSE '$.body.completedAt' END)=turn_completed_at THEN turn_completed_at END AS end,
       CASE WHEN hidden=0 AND kind='turn' AND json_extract(payload_json,'$.body.kind')='turn'
         AND lifecycle_state='completed' AND json_extract(payload_json,'$.body.state')=lifecycle_state
-        AND length(turn_id)>0 AND json_type(payload_json,'$.body.turnId')='text'
+        AND length(turn_id)>0 AND instr(turn_id,char(0))=0 AND json_type(payload_json,'$.body.turnId')='text'
         AND json_extract(payload_json,'$.body.turnId')=turn_id
         AND json_extract(launch_account_json,'$.route')='managed'
         AND json_type(launch_account_json,'$.accountId')='text'
+        AND length(json_extract(launch_account_json,'$.accountId')) BETWEEN 1 AND 200
+        AND instr(json_extract(launch_account_json,'$.accountId'),char(0))=0
+        AND json_extract(launch_account_json,'$.accountId') NOT GLOB '*[^A-Za-z0-9_-]*'
         AND json_type(launch_account_json,'$.fence')='integer' AND coalesce(execution_owner,owner_fence)>0
         AND json_extract(launch_account_json,'$.fence')=coalesce(execution_owner,owner_fence)
         AND json_type(launch_account_json,'$.accountHome.kind') IS NULL
@@ -95,10 +102,18 @@ function turnWindows(db, scope) {
     JOIN journal_items j ON j.session_id=r.session_id AND j.epoch=c.epoch
     WHERE CASE WHEN json_valid(record_json) THEN json_extract(record_json,'$.schemaVersion')=2
       AND json_extract(record_json,'$.provider')='antigravity'
+      AND typeof(r.session_id)='text' AND length(r.session_id) BETWEEN 1 AND 128
+      AND r.session_id NOT GLOB '*[^A-Za-z0-9_-]*'
+      AND instr(r.session_id,char(0))=0 AND json_type(record_json,'$.sessionId')='text'
       AND json_extract(record_json,'$.sessionId')=r.session_id
       AND json_extract(record_json,'$.location.executionHostId')='local'
       AND json_type(record_json,'$.location.wslDistro')='null'
       AND json_array_length(record_json,'$.providerHandleChain')>0
+      AND json_type(record_json,'$.providerHandleChain[0].handle.nativeId')='text'
+      AND length(json_extract(record_json,'$.providerHandleChain[0].handle.nativeId')) BETWEEN 1 AND 512
+      AND instr(json_extract(record_json,'$.providerHandleChain[0].handle.nativeId'),char(0))=0
+      AND instr(json_extract(record_json,'$.providerHandleChain[0].handle.nativeId'),'/')=0
+      AND instr(json_extract(record_json,'$.providerHandleChain[0].handle.nativeId'),char(92))=0
       AND NOT EXISTS (SELECT 1 FROM json_each(record_json,'$.providerHandleChain') h
         WHERE json_extract(h.value,'$.handle.agent') IS NOT 'antigravity'
            OR json_extract(h.value,'$.handle.transport') IS NOT 'acp'
@@ -154,8 +169,10 @@ async function estimate(profile, scope, accounts) {
       // Drop the whole file before fork reconciliation. Never read a stale main file past WAL.
       try {
         return readClosed(path, files, ['steps'], db =>
-          db.prepare('SELECT step_type, metadata FROM steps WHERE ' + STEP_USAGE_WHERE).all().map(row => {
-            if (row.step_type === 23) withheld.add(stepFingerprint(row.metadata));
+          db.prepare('SELECT step_type, status, metadata FROM steps WHERE ' + STEP_USAGE_WHERE).all().map(row => {
+            // SQLite affinity may admit text values. Only completed model calls (including
+            // retained history after compaction) are eligible for a preview estimate.
+            if (row.step_type !== 15 || (row.status !== 3 && row.status !== 5)) withheld.add(stepFingerprint(row.metadata));
             return row.metadata;
           }));
       } catch (error) {
@@ -165,7 +182,12 @@ async function estimate(profile, scope, accounts) {
       }
     },
   };
-  const scan = await scanLocalUsage({ roots, reader });
+  const scan = await scanLocalUsage({
+    roots, reader,
+    onSkippedDatabase(reason) {
+      skip({ symlink: '符号链接', migrating: '迁移中', 'non-file': '非普通文件' }[reason]);
+    },
+  });
   if (roots.length && !scan.complete) throw new PreviewError('扫描或步骤解析不完整');
   const reasons = [...skipped].map(([reason, count]) => reason + ' × ' + count).join('，');
   if (files.size === 1 && reasons) throw new PreviewError('无安全可读会话库，' + reasons);
@@ -232,7 +254,7 @@ export async function runOrcaPreview(args) {
   const { totals, reasons, empty } = result;
   console.log('Orca 本机估算（Token，仅本机标准槽位，未上传）');
   if (empty) console.log('没有会话库。');
-  if (reasons) console.log('结果不完整，已跳过：' + reasons + '。跳过的用量不计入未知，请勿删除旁文件。');
+  if (reasons) console.log('结果不完整，已跳过：' + reasons + '。跳过的用量不计入未知，无法排除副本冲突。请勿删除旁文件。');
   for (const [label, value] of Object.entries(totals)) {
     console.log((label === 'p' ? '个人排除' : label === '?' ? '未知' : '家庭 ' + label) + '：' + value);
   }

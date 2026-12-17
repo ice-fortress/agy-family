@@ -347,6 +347,7 @@ export async function scanLocalUsage({
   expectedEmailHash = '',
   trustHostedSources = false,
   forceRead = false,
+  onSkippedDatabase = null,
 } = {}) {
   const activeReader = reader || (await createNodeSqliteReader());
   if (!activeReader) {
@@ -462,11 +463,19 @@ export async function scanLocalUsage({
       const names = new Set(files.map((file) => file.name));
       for (const file of files) {
         if (!file.name.endsWith('.db')) continue;
-        if (!file.isFile() && !file.isSymbolicLink()) continue;
-        if (isHosted && file.isSymbolicLink()) continue;
+        // Report exclusions at discovery, before any stat or read can follow a hosted link.
+        if (!file.isFile() && !file.isSymbolicLink()) {
+          onSkippedDatabase?.('non-file');
+          continue;
+        }
+        if (isHosted && file.isSymbolicLink()) {
+          onSkippedDatabase?.('symlink');
+          continue;
+        }
         // Track staged Orca migration files so excluded/non-oauth/other-account Orca roots
         // still reserve their inodes before any native hard-link alias is visited.
         if (source === 'orca' && names.has(file.name + '.migrating')) {
+          onSkippedDatabase?.('migrating');
           migratingFiles.push(file.name);
           continue;
         }

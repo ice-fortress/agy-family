@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -50,7 +50,17 @@ function fixture(t) {
     const fs = require('node:fs'), read = fs.readFileSync;
     fs.readFileSync = (p, ...a) => /oauth-token|acp_token|client\\.json|settings\\.json/.test(String(p)) ? block() : read(p, ...a);
     // Reject sensitive values even when a caller would suppress them at display time.
-    const { StatementSync } = require('node:sqlite');
+    const sqlite = require('node:sqlite');
+    const { StatementSync } = sqlite;
+    sqlite.DatabaseSync = new Proxy(sqlite.DatabaseSync, {
+      construct(target, args) {
+        if (String(args[0]).startsWith('file:///')) {
+          const db = require('node:url').fileURLToPath(args[0]);
+          if (fs.lstatSync(db).isSymbolicLink() || fs.existsSync(db + '.migrating')) block();
+        }
+        return Reflect.construct(target, args);
+      },
+    });
     const all = StatementSync.prototype.all;
     StatementSync.prototype.all = function (...args) {
       const rows = all.apply(this, args);
@@ -84,7 +94,7 @@ function fixture(t) {
     CREATE TABLE agent_session_records(session_id TEXT PRIMARY KEY, record_json TEXT);
     CREATE TABLE journal_chat_state(session_id TEXT PRIMARY KEY, epoch TEXT);
     CREATE TABLE journal_items(session_id, epoch, item_id, turn_id, root, hidden, subagent_row,
-      turn_marker, kind, lifecycle_state, owner_fence, execution_owner, launch_account_json, payload_json, turn_completed_at);`);
+      turn_marker, kind, lifecycle_state, owner_fence, execution_owner, launch_account_json, payload_json, turn_completed_at REAL);`);
   function session(id = 'session-one', location = { executionHostId: 'local', wslDistro: null }, ids = ['conversation']) {
     const dir = join(profile, 'agy-sessions', hash(id).slice(0, 32), 'conversations');
     mkdirSync(dir, { recursive: true });
@@ -318,4 +328,68 @@ previewTest('Orca preview reports empty and partial stores without losing indepe
   const result = run();
   assert.match(result, /家庭 1：7/);
   for (const reason of ['不完整', 'WAL', '链接', '结构']) assert.ok(result.includes(reason), result);
+});
+
+for (const kind of ['符号链接', '迁移中']) {
+  previewTest('Orca preview reports excluded candidates without opening them: ' + kind, t => {
+    const { session, run, home } = fixture(t);
+    run(['--map'], mapping);
+    const p = session('personal');
+    p.turn(100, 'P'); p.step(500, 7); p.step(510, 2);
+    if (kind === '符号链接') {
+      const target = join(home, 'private-marker.db');
+      renameSync(p.file, target);
+      try { symlinkSync(target, p.file); }
+      catch (error) {
+        if (process.platform === 'win32' && error.code === 'EPERM') return t.skip('symlink permission unavailable');
+        throw error;
+      }
+    } else writeFileSync(p.file + '.migrating', '');
+    const failed = run([], '', false);
+    assert.match(failed, /无安全可读会话库/);
+    assert.ok(failed.includes(kind));
+    assert.doesNotMatch(failed, /没有会话库|家庭 1：/);
+    const a = session();
+    a.turn(100, 'U'); a.step(500, 7);
+    const partial = run();
+    assert.ok(partial.includes(kind + ' × 1'));
+    assert.match(partial, /结果不完整[\s\S]*无法排除副本冲突[\s\S]*家庭 1：7[\s\S]*个人排除：0/);
+  });
+}
+
+previewTest('Orca preview rejects embedded NULs in SQL before Node can truncate identifiers', t => {
+  const { session, run, journal, sql } = fixture(t);
+  run(['--map'], mapping);
+  const s = session();
+  s.turn(100, 'U'); s.step(500, 7);
+  sql(journal, "UPDATE journal_items SET launch_account_json=json_set(launch_account_json,'$.accountId','saved-U'||char(0)||'other')");
+  assert.match(run(), /未知：7/);
+  sql(journal, "UPDATE journal_items SET launch_account_json=json_set(launch_account_json,'$.accountId','saved-U')");
+  sql(journal, "UPDATE agent_session_records SET record_json=json_set(record_json,'$.providerHandleChain[0].handle.nativeId','conversation'||char(0)||'other')");
+  assert.match(run(), /未知：7/);
+  sql(journal, `UPDATE agent_session_records SET session_id=session_id||char(0)||'other',
+    record_json=json_set(record_json,'$.providerHandleChain[0].handle.nativeId','conversation','$.sessionId',session_id||char(0)||'other');
+    UPDATE journal_chat_state SET session_id=session_id||char(0)||'other';
+    UPDATE journal_items SET session_id=session_id||char(0)||'other'`);
+  assert.match(run(), /未知：7/);
+});
+
+previewTest('Orca preview does not coerce string timestamps or textual step types', t => {
+  const { session, run, journal, sql } = fixture(t);
+  run(['--map'], mapping);
+  const s = session();
+  s.turn(100, 'U'); s.step(500, 7);
+  sql(journal, "UPDATE journal_items SET payload_json=json_set(payload_json,'$.body.completedAt',CAST(turn_completed_at AS TEXT))");
+  assert.match(run(), /未知：7/);
+  sql(journal, "UPDATE journal_items SET payload_json=json_set(payload_json,'$.body.completedAt',turn_completed_at)");
+  assert.match(run(), /家庭 1：7/);
+  sql(s.file, `ALTER TABLE steps RENAME TO old;
+    CREATE TABLE steps(step_type TEXT,status INTEGER,metadata BLOB,body TEXT);
+    INSERT INTO steps SELECT '23',status,metadata,body FROM old`);
+  assert.match(run(), /未知：7/);
+  sql(s.file, "UPDATE steps SET step_type='15'");
+  assert.match(run(), /未知：7/);
+  sql(s.file, 'DROP TABLE steps; ALTER TABLE old RENAME TO steps');
+  s.step(550, 2, 15, 6); s.step(580, 3, 15, 7);
+  assert.match(run(), /家庭 1：7[\s\S]*未知：5/);
 });
